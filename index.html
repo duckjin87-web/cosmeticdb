@@ -618,6 +618,15 @@ body{background:var(--s1);color:var(--txt);
 .pv-memo{flex:1;color:#e2e8f0;font-size:15px;line-height:1.5;}
 .pv-top .btn,.pv-bottom .btn{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3);color:#fff;}
 .pv-bottom .btn.grn{background:#16a34a;border-color:#16a34a;}
+/* 제조 CAPA 합계 */
+.mfg-total{background:#eef2ff;border:1px solid var(--bd);padding:11px 14px!important;
+  display:flex;justify-content:flex-end;gap:28px;flex-wrap:wrap;font-size:14px;color:var(--txt2);}
+td.mfg-total{display:table-cell;text-align:right;}
+.mfg-total span{display:inline-block;margin-left:26px;}
+.mfg-total b{font-size:17px;font-weight:900;color:var(--navy);margin-left:6px;}
+.mfg-total em{font-style:normal;font-size:12px;color:var(--txt3);}
+[data-ui-theme="bw"] .mfg-total{background:#eee;}
+[data-ui-theme="bw"] .mfg-total b{color:#000;}
 /* 설비별 사진 */
 .eq-photo-th{width:58px;min-width:58px;}
 .eq-photo-cell{text-align:center;}
@@ -1227,21 +1236,26 @@ body{background:var(--s1);color:var(--txt);
           </div>
           <div id="mfg-content">
             <div class="eval-section">
-              <div class="eval-section-title">설비규격 <span class="pts-badge" style="background:#e2e8f0;color:#64748b;">참고정보 · 비점수</span></div>
+              <div class="eval-section-title">제조 설비 CAPA <span class="pts-badge" style="background:#e2e8f0;color:#64748b;">참고정보 · 비점수</span></div>
               <div class="capa-table-wrap">
-                <table class="capa-table" id="mfg-equip-table">
+                <table class="capa-table" id="mfg-equip-table" style="min-width:1080px;">
                   <thead>
                     <tr>
                       <th class="eq-photo-th">사진</th>
                       <th style="min-width:90px;">종류</th>
                       <th style="min-width:70px;">용량</th>
                       <th>보유대수</th>
+                      <th>설비CAPA<br><span style="font-size:11px;font-weight:500;">(lot)</span></th>
+                      <th style="min-width:90px;">제조량<br><span style="font-size:11px;font-weight:500;">(kg)</span></th>
+                      <th style="min-width:96px;">일CAPA<br><span style="font-size:11px;font-weight:500;">(kg)</span></th>
                       <th style="min-width:148px;width:148px;">보조가마</th>
-                      <th style="min-width:100px;">비고</th>
+                      <th style="min-width:104px;">제조사</th>
+                      <th style="min-width:90px;">비고</th>
                       <th style="width:28px;"></th>
                     </tr>
                   </thead>
                   <tbody id="mfg-equip-tbody"></tbody>
+                  <tfoot id="mfg-equip-tfoot"></tfoot>
                 </table>
               </div>
               <button class="capa-add-btn" onclick="addMfgEquipRow()">+ 설비 행 추가</button>
@@ -1307,7 +1321,7 @@ body{background:var(--s1);color:var(--txt);
                     <th class="eq-photo-th">사진</th>
                     <th style="min-width:70px;">설비명</th>
                     <th>설비CAPA</th><th>보유대수</th><th>일CAPA</th><th>월CAPA<br><span style="font-size:9px;font-weight:400;">(20일기준)</span></th><th>콜마배정</th>
-                    <th style="min-width:100px;">비고</th><th style="width:28px;"></th>
+                    <th style="min-width:104px;">제조사</th><th style="min-width:100px;">비고</th><th style="width:28px;"></th>
                   </tr>
                 </thead>
                 <tbody id="capa-tbody"></tbody>
@@ -2074,7 +2088,7 @@ function ensureDefaultTableRows(rec) {
   const c = rec.checks = rec.checks || {};
   let changed = false;
   if (!Array.isArray(c.mfg_equip_tbl) || !c.mfg_equip_tbl.length) {
-    c.mfg_equip_tbl = [{type:'', capacity:'', cnt:1, aux:{oil:false,water:false,cold:false}, note:''}];
+    c.mfg_equip_tbl = [{type:'', capacity:'', cnt:1, lot:MFG_LOT_DEFAULT, qty:0, maker:'', aux:{oil:false,water:false,cold:false}, note:''}];
     changed = true;
   }
   if (!Array.isArray(c.pkg_tbl) || !c.pkg_tbl.length) {
@@ -2319,7 +2333,7 @@ function ynRowHtml(it, cur, checks, num) {
 }
 
 /* ══ 10. CAPA 테이블 ══ */
-const CAPA_NAME_PRESETS = ['튜브','용기(멀티셀)','용기(단발)','파우치','마스크','기타'];
+const CAPA_NAME_PRESETS = ['튜브','용기(멀티셀)','용기(단발)','파우치','마스크','중량선별기','비전기','착인기','기타'];
 
 function renderCapaTable(tbl) {
   const tbody = document.getElementById('capa-tbody');
@@ -2351,30 +2365,34 @@ function renderCapaTable(tbl) {
     <td><input value="${row.kolma ? Number(row.kolma).toLocaleString('ko-KR') : ''}" type="text" inputmode="numeric"
       oninput="this.value=this.value.replace(/[^0-9]/g,'').replace(/\B(?=(\d{3})+(?!\d))/g,',')"
       onchange="updateCapaRowAuto(${i},'kolma',+(this.value.replace(/,/g,'')||0))" placeholder="0"></td>
+    ${makerCellHtml('updateCapaRow', i, row)}
     <td><input value="${row.note||''}" onchange="updateCapaRow(${i},'note',this.value)" placeholder="—"></td>
     <td><button class="capa-del-btn" onclick="delCapaRow(${i})">✕</button></td>
-  </tr>${row.name === '튜브' ? tubeSpecRowHtml(row, i) : ''}${equipPhotoRowHtml('pkg_tbl', i, row, 9)}`;
+  </tr>${row.name === '튜브' ? tubeSpecRowHtml(row, i) : ''}${equipPhotoRowHtml('pkg_tbl', i, row, 10)}`;
   }).join('');
   renderCapaTotals(tbl);
 }
 
-/* 인쇄물(PDF)용 설비 사진 줄 — 한 줄에 4장, 카드 단위로 페이지가 잘리지 않음 */
-function pdfEquipPhotoRow(r, cols) {
-  const ps = normalizePhotos(r && r.photos).filter(p => p && p.src);
-  if (!ps.length) return '';
-  return `<tr><td colspan="${cols}" style="padding:6px;border:1px solid #e2e8f0;border-top:none;background:#fafcff;">
-    <div style="font-size:8px;font-weight:700;color:#475569;margin:0 0 4px 2px;">↳ 설비 사진 ${ps.length}장</div>
-    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;">${ps.map(p => `
+/* 인쇄물(PDF)용 설비 사진 묶음 — CAPA 표 아래에 배치, 사진마다 설비명 캡션 */
+function pdfEquipPhotoBlock(title, table, tbl) {
+  const items = [];
+  (tbl || []).forEach((r, idx) => normalizePhotos(r.photos).filter(p => p && p.src)
+    .forEach(p => items.push({ src:p.src, memo:p.memo || '', label:`${idx + 1}. ${equipLabel(table, r)}` })));
+  if (!items.length) return '';
+  return `<div style="margin-top:8px;">
+    <div style="font-size:9px;font-weight:700;color:#475569;margin:0 0 5px 1px;">${title} <span style="font-weight:400;color:#94a3b8;">${items.length}장</span></div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;">${items.map(p => `
       <div class="keep" style="border:1px solid #e2e8f0;border-radius:3px;overflow:hidden;background:#fff;">
         <img src="${p.src}" style="width:100%;height:120px;object-fit:cover;display:block;">
-        ${p.memo ? `<div style="font-size:8px;color:#334155;padding:2px 4px;">${escHtml(p.memo)}</div>` : ''}
-      </div>`).join('')}</div></td></tr>`;
+        <div style="font-size:8px;font-weight:700;color:#1e293b;padding:3px 5px;border-top:1px solid #e2e8f0;">${escHtml(p.label)}</div>
+        ${p.memo ? `<div style="font-size:8px;color:#475569;padding:0 5px 3px;">${escHtml(p.memo)}</div>` : ''}
+      </div>`).join('')}</div></div>`;
 }
 
 /* ══ 설비별 사진 (제조 설비규격 · 충전·포장 CAPA) ══ */
 const EQUIP_TABLES = {
-  mfg_equip_tbl: { area:'제조', colspan:7 },
-  pkg_tbl:       { area:'충전·포장', colspan:9 },
+  mfg_equip_tbl: { area:'제조', colspan:11 },
+  pkg_tbl:       { area:'충전·포장', colspan:10 },
 };
 /* 설비 이름 — 화면·출력물·파일명 공통 */
 function equipLabel(table, r) {
@@ -2466,7 +2484,7 @@ function tubeSpecRowHtml(row, i) {
   const sh = row.tubeShapes || {};
   return `
   <tr class="tube-spec-row">
-    <td colspan="9">
+    <td colspan="10">
       <div class="tube-spec">
         <span class="tube-spec-lb">↳ 가능 파이수</span>
         ${TUBE_SHAPES.map(t => `
@@ -2513,7 +2531,7 @@ function renderCapaTotals(tbl) {
   <tr>
     <td colspan="4" style="text-align:right;padding:8px 9px;font-weight:800;color:var(--txt2);background:#eef2ff;border:1px solid var(--bd);">합계 (${rows.length}종)</td>
     ${cell(sumDaily)}${cell(sumMonthly)}${cell(sumKolma)}
-    <td colspan="2" style="background:#eef2ff;border:1px solid var(--bd);"></td>
+    <td colspan="3" style="background:#eef2ff;border:1px solid var(--bd);"></td>
   </tr>`;
 }
 
@@ -2529,7 +2547,7 @@ function updateCapaRow(idx, field, val) {
   const rec = getRecord(currentId);
   if (!rec.checks.pkg_tbl[idx]) return;
   rec.checks.pkg_tbl[idx][field] = val; upsertRecord(rec);
-  if (field === 'name') renderCapaTable(rec.checks.pkg_tbl);
+  if (field === 'name' || field === 'maker') renderCapaTable(rec.checks.pkg_tbl);
 }
 function updateCapaRowAuto(idx, field, val) {
   if (!currentId) return;
@@ -2587,6 +2605,16 @@ function renderMfgEquipTable(tbl) {
       <input value="${row.cnt||0}" type="number" min="0" onchange="updateMfgEquipRow(${i},'cnt',Math.max(0,+this.value||0))">
       <button class="capa-step-btn" onclick="stepMfgEquip(${i},1)">+</button>
     </div></td>
+    <td><div class="capa-stepper">
+      <button class="capa-step-btn" onclick="stepMfgLot(${i},-1)">−</button>
+      <input value="${mfgLot(row)}" type="number" min="1" onchange="updateMfgEquipRow(${i},'lot',Math.max(1,+this.value||1))">
+      <button class="capa-step-btn" onclick="stepMfgLot(${i},1)">+</button>
+    </div></td>
+    <td><input value="${row.qty ? Number(row.qty).toLocaleString('ko-KR') : ''}" type="text" inputmode="numeric" placeholder="0"
+      oninput="this.value=this.value.replace(/[^0-9]/g,'').replace(/\B(?=(\d{3})+(?!\d))/g,',')"
+      onchange="updateMfgEquipRow(${i},'qty',+(this.value.replace(/,/g,'')||0))"></td>
+    <td><input value="${mfgDailyKg(row) ? mfgDailyKg(row).toLocaleString('ko-KR') : ''}" type="text" readonly placeholder="자동"
+      style="background:#f1f5f9;color:var(--txt3);cursor:default;" title="보유대수 × 설비CAPA(lot) × 제조량(kg)"></td>
     <td>
       <div style="display:flex;flex-wrap:nowrap;justify-content:center;gap:10px;">
         <label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;"><input type="checkbox" style="margin:0;" ${aux.oil?'checked':''} onchange="updateMfgEquipAux(${i},'oil',this.checked)">유상</label>
@@ -2594,17 +2622,66 @@ function renderMfgEquipTable(tbl) {
         <label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;"><input type="checkbox" style="margin:0;" ${aux.cold?'checked':''} onchange="updateMfgEquipAux(${i},'cold',this.checked)">냉각</label>
       </div>
     </td>
+    ${makerCellHtml('updateMfgEquipRow', i, row)}
     <td><input value="${row.note||''}" onchange="updateMfgEquipRow(${i},'note',this.value)" placeholder="—"></td>
     <td><button class="capa-del-btn" onclick="delMfgEquipRow(${i})">✕</button></td>
-  </tr>${equipPhotoRowHtml('mfg_equip_tbl', i, row, 7)}`;
+  </tr>${equipPhotoRowHtml('mfg_equip_tbl', i, row, 11)}`;
   }).join('');
+  renderMfgTotals(tbl);
+}
+
+/* ── 제조 CAPA 계산 ──
+   일CAPA(kg) = 보유대수 × 설비CAPA(lot/일) × 제조량(kg/lot)
+   월 총 제조가능량은 21일 기준 */
+const MFG_LOT_DEFAULT = 2;
+const MFG_MONTH_DAYS  = 21;
+function mfgLot(r)     { return (r && r.lot != null && r.lot !== '') ? Number(r.lot) : MFG_LOT_DEFAULT; }
+function mfgDailyKg(r) { return (Number(r && r.cnt) || 0) * mfgLot(r) * (Number(r && r.qty) || 0); }
+function mfgTotals(tbl) {
+  const day = (tbl || []).reduce((s, r) => s + mfgDailyKg(r), 0);
+  return { day, month: day * MFG_MONTH_DAYS };
+}
+function renderMfgTotals(tbl) {
+  const foot = document.getElementById('mfg-equip-tfoot');
+  if (!foot) return;
+  if (!(tbl || []).length) { foot.innerHTML = ''; return; }
+  const t = mfgTotals(tbl);
+  const kg = v => v ? `${Number(v).toLocaleString('ko-KR')} KG` : '— KG';
+  foot.innerHTML = `
+  <tr>
+    <td colspan="11" class="mfg-total">
+      <span>일 총 제조가능량 <b>${kg(t.day)}</b></span>
+      <span>월 총 제조가능량 <em>(${MFG_MONTH_DAYS}일 기준)</em> <b>${kg(t.month)}</b></span>
+    </td>
+  </tr>`;
+}
+function stepMfgLot(idx, delta) {
+  if (!currentId) return;
+  const rec = getRecord(currentId);
+  const r = (rec.checks.mfg_equip_tbl || [])[idx];
+  if (!r) return;
+  r.lot = Math.max(1, mfgLot(r) + delta);
+  upsertRecord(rec); renderMfgEquipTable(rec.checks.mfg_equip_tbl);
+}
+
+/* ── 제조사: 우원 / 신진 / 직접 입력 (제조 설비 · 충전·포장 설비 공통) ── */
+const MAKER_OPTS = ['우원', '신진', '직접 입력'];
+function makerText(r) { return !r ? '' : r.maker === '직접 입력' ? (r.makerOther || '') : (r.maker || ''); }
+function makerCellHtml(fn, i, row) {
+  return `<td>
+      <select onchange="${fn}(${i},'maker',this.value)">
+        <option value="">선택</option>
+        ${MAKER_OPTS.map(o => `<option value="${o}" ${row.maker === o ? 'selected' : ''}>${o}</option>`).join('')}
+      </select>
+      ${row.maker === '직접 입력' ? `<input style="margin-top:4px;" value="${escHtml(row.makerOther || '')}" onchange="${fn}(${i},'makerOther',this.value.trim())" placeholder="제조사 입력">` : ''}
+    </td>`;
 }
 
 function addMfgEquipRow() {
   if (!currentId) return;
   const rec = getRecord(currentId);
   rec.checks.mfg_equip_tbl = rec.checks.mfg_equip_tbl || [];
-  rec.checks.mfg_equip_tbl.push({type:'',capacity:'',cnt:1,aux:{oil:false,water:false,cold:false},note:''});
+  rec.checks.mfg_equip_tbl.push({type:'',capacity:'',cnt:1,lot:MFG_LOT_DEFAULT,qty:0,maker:'',aux:{oil:false,water:false,cold:false},note:''});
   upsertRecord(rec); renderMfgEquipTable(rec.checks.mfg_equip_tbl);
 }
 function updateMfgEquipRow(idx, field, val) {
@@ -2612,7 +2689,7 @@ function updateMfgEquipRow(idx, field, val) {
   const rec = getRecord(currentId);
   if (!rec.checks.mfg_equip_tbl[idx]) return;
   rec.checks.mfg_equip_tbl[idx][field] = val; upsertRecord(rec);
-  if (field === 'type' || field === 'capacity') renderMfgEquipTable(rec.checks.mfg_equip_tbl);
+  if (['type','capacity','cnt','lot','qty','maker'].includes(field)) renderMfgEquipTable(rec.checks.mfg_equip_tbl);
 }
 function updateMfgEquipAux(idx, field, val) {
   if (!currentId) return;
@@ -4837,26 +4914,71 @@ async function doExportReport(opts = {}) {
       y += 0.1;
     };
 
-    // 설비규격 (제조업체만)
+    /* 설비 사진 묶음 — 해당 CAPA 표 바로 아래에 한 줄 4장, 지면이 모자라면 다음 장으로 */
+    const drawPhotoGrid = (title, titleBg, items) => {
+      if (!items.length) return;
+      const cols = 4, gap = 0.12, cellW = (CW - gap * (cols - 1)) / cols;
+      const imgH = 1.9, capH = 0.28, rowH = imgH + capH + gap;
+      const head = () => {
+        s.addShape(pptx.shapes.RECTANGLE, {x:CX, y, w:CW, h:0.3, fill:{color:titleBg}, line:{color:titleBg}});
+        s.addText(`${title}  (${items.length}장)`, {x:CX+0.12, y:y+0.05, w:6, h:0.22, fontSize:11, bold:true, color:WH, fontFace:FF});
+        y += 0.38;
+      };
+      ensureRoom(0.38 + imgH + capH);
+      head();
+      for (let k = 0; k < items.length; k += cols) {
+        if (y + imgH + capH > BOT) { newPage(); head(); }
+        items.slice(k, k + cols).forEach((it, ci) => {
+          const x = CX + ci * (cellW + gap);
+          s.addShape(pptx.shapes.RECTANGLE, {x, y, w:cellW, h:imgH + capH, fill:{color:WH}, line:{color:LG}});
+          const fit = fitImageInSlot(it.src, x + 0.04, y + 0.04, cellW - 0.08, imgH - 0.06);
+          try { s.addImage({data:it.src, x:fit.x, y:fit.y, w:fit.w, h:fit.h}); } catch(e) {}
+          s.addShape(pptx.shapes.RECTANGLE, {x, y:y + imgH, w:cellW, h:capH, fill:{color:MG}, line:{color:LG}});
+          s.addText(it.label + (it.memo ? ` · ${it.memo}` : ''), {x:x + 0.06, y:y + imgH + 0.02, w:cellW - 0.12, h:capH - 0.04,
+            fontSize:8.5, bold:true, color:DT, fontFace:FF, valign:'middle', shrinkText:true});
+        });
+        y += rowH;
+      }
+    };
+    const photoItems = (table, tbl) => {
+      const out = [];
+      (tbl || []).forEach((r, idx) => normalizePhotos(r.photos).filter(p => p && p.src)
+        .forEach(p => out.push({ src:p.src, memo:p.memo || '', label:`${idx + 1}. ${equipLabel(table, r)}` })));
+      return out;
+    };
+
+    // 제조 설비 CAPA (제조업체만) + 제조설비 사진
     if (rec.type !== 'PKG') {
-      const eqRows = (c.mfg_equip_tbl || []).map(r => {
+      const mtbl = c.mfg_equip_tbl || [];
+      const eqRows = mtbl.map(r => {
         const aux = r.aux || {};
-        const auxTxt = [aux.oil&&'유상', aux.water&&'수상', aux.cold&&'냉각'].filter(Boolean).join(' · ') || '—';
+        const auxTxt = [aux.oil&&'유상', aux.water&&'수상', aux.cold&&'냉각'].filter(Boolean).join('·') || '—';
+        const d = mfgDailyKg(r);
         return [
           (r.type==='기타' ? (r.typeOther||'기타') : r.type) || '—',
           (r.capacity==='기타' ? (r.capacityOther||'기타') : r.capacity) || '—',
           String(r.cnt ?? 0),
+          String(mfgLot(r)),
+          r.qty ? Number(r.qty).toLocaleString() : '—',
+          d ? d.toLocaleString() : '—',
           auxTxt,
+          makerText(r) || '—',
           r.note || '',
         ];
       });
-      drawTable('설비규격', DN, [3.0, 2.4, 1.5, 2.4, 3.23],
-        ['종류','용량','보유대수','보조가마','비고'],
+      if (eqRows.length) {
+        const t = mfgTotals(mtbl);
+        eqRows.push(['일 총 제조가능량', '', '', '', '', t.day ? t.day.toLocaleString() + ' kg' : '—', '', '', '']);
+        eqRows.push([`월 총 제조가능량 (${MFG_MONTH_DAYS}일)`, '', '', '', '', t.month ? t.month.toLocaleString() + ' kg' : '—', '', '', '']);
+      }
+      drawTable('제조 설비 CAPA', DN, [1.7, 1.0, 0.9, 1.15, 1.15, 1.35, 1.4, 1.4, 2.48],
+        ['종류','용량','보유대수','설비CAPA(lot)','제조량(kg)','일CAPA(kg)','보조가마','제조사','비고'],
         eqRows, '등록된 설비 없음',
-        ci => (ci===0 || ci===4) ? 'left' : 'center');
+        ci => (ci===0 || ci===8) ? 'left' : (ci===4 || ci===5) ? 'right' : 'center');
+      drawPhotoGrid('제조설비 사진', DN, photoItems('mfg_equip_tbl', mtbl));
     }
 
-    // 설비 CAPA
+    // 충전·포장 설비 CAPA + 생산설비 사진
     const capaRows = (c.pkg_tbl || []).map(r => {
       const ad = (r.daily||0)*(r.cnt||0);
       const tsp = tubeSpecText(r);
@@ -4867,6 +4989,7 @@ async function doExportReport(opts = {}) {
         ad.toLocaleString(),
         (ad*20).toLocaleString(),
         (r.kolma||0).toLocaleString(),
+        makerText(r) || '—',
         r.note || '',
       ];
     });
@@ -4876,39 +4999,13 @@ async function doExportReport(opts = {}) {
       const sd = tbl2.reduce((s,r)=>s+(r.daily||0)*(r.cnt||0),0);
       const sk = tbl2.reduce((s,r)=>s+(r.kolma||0),0);
       capaRows.push(['합계', '', `${tbl2.length}종`,
-        sd.toLocaleString(), (sd*20).toLocaleString(), sk.toLocaleString(), '']);
+        sd.toLocaleString(), (sd*20).toLocaleString(), sk.toLocaleString(), '', '']);
     }
-    drawTable('설비 CAPA 현황', TL, [2.1,1.9,1.4,1.9,2.1,1.5,1.63],
-      ['설비명','설비CAPA','보유대수','일CAPA','월CAPA(20일)','콜마배정','비고'],
+    drawTable('충전·포장 설비 CAPA', TL, [1.9, 1.6, 1.1, 1.6, 1.8, 1.4, 1.4, 1.73],
+      ['설비명','설비CAPA','보유대수','일CAPA','월CAPA(20일)','콜마배정','제조사','비고'],
       capaRows, '등록된 설비 없음',
-      ci => (ci===0 || ci===6) ? 'left' : 'right');
-  }
-
-  /* ── 설비 사진 (설비별, 한 슬라이드에 2장) ── */
-  {
-    const eqBlocks = [];
-    equipPhotoSets(rec).forEach(set => set.photos.forEach((p, pi) => eqBlocks.push({
-      title: `${set.area} · ${set.idx + 1}. ${set.label}` + (set.photos.length > 1 ? ` (${pi + 1}/${set.photos.length})` : ''),
-      src: p.src, memo: p.memo || '' })));
-    for (let bi = 0; bi < eqBlocks.length; bi += 2) {
-      const es = pptx.addSlide(); addHeader(es, '설비 사진');
-      const gap = 0.16, cellW = (CW - gap) / 2, cellH = BOT - TY - 0.06, tH = 0.3;
-      eqBlocks.slice(bi, bi + 2).forEach((ph, idx) => {
-        const bx = CX + idx * (cellW + gap), by = TY;
-        es.addShape(pptx.shapes.RECTANGLE, {x:bx, y:by, w:cellW, h:cellH, fill:{color:WH}, line:{color:LG}});
-        es.addShape(pptx.shapes.RECTANGLE, {x:bx, y:by, w:cellW, h:tH, fill:{color:TL}, line:{color:TL}});
-        es.addText(ph.title, {x:bx+0.08, y:by+0.05, w:cellW-0.14, h:tH-0.08, fontSize:10, bold:true, color:WH, fontFace:FF, valign:'middle', shrinkText:true});
-        let top = by + tH + 0.06, bottom = by + cellH - 0.06;
-        if (ph.memo) {
-          const capH = Math.min(1.1, Math.max(0.3, Math.ceil(ph.memo.length / Math.max(8, Math.floor((cellW - 0.24) / 0.155))) * 0.19 + 0.12));
-          es.addShape(pptx.shapes.RECTANGLE, {x:bx+0.06, y:bottom-capH, w:cellW-0.12, h:capH, fill:{color:MG}, line:{color:LG, width:0.5}});
-          es.addText(ph.memo, {x:bx+0.1, y:bottom-capH+0.03, w:cellW-0.2, h:capH-0.06, fontSize:9.5, color:DT, fontFace:FF, valign:'middle', wrap:true, shrinkText:true});
-          bottom -= capH + 0.06;
-        }
-        const fit = fitImageInSlot(ph.src, bx+0.07, top, cellW-0.14, bottom-top);
-        try { es.addImage({data:ph.src, x:fit.x, y:fit.y, w:fit.w, h:fit.h}); } catch(e) {}
-      });
-    }
+      ci => (ci===0 || ci===7) ? 'left' : ci===6 ? 'center' : 'right');
+    drawPhotoGrid('생산설비 사진', TL, photoItems('pkg_tbl', c.pkg_tbl));
   }
 
   /* ── SLIDE 2+: 점검 특이사항 ── */
@@ -5302,13 +5399,21 @@ async function doExportExcel(opts = {}) {
   /* ── 설비현황: 좌=제조설비 / 우=충전·포장설비 (각 6행) ── */
   (c.mfg_equip_tbl || []).slice(0, 6).forEach((r, i) => {
     const row = 30 + i;
-    put(`C${row}`, r.type === '기타' ? (r.typeOther || '기타') : r.type);
-    put(`E${row}`, r.capacity === '기타' ? (r.capacityOther || '기타') : r.capacity);
+    const nm = (r.type === '기타' ? (r.typeOther || '기타') : r.type) || '';
+    put(`C${row}`, nm + (makerText(r) ? ` (${makerText(r)})` : ''));
+    const cap = (r.capacity === '기타' ? (r.capacityOther || '기타') : r.capacity) || '';
+    const d = mfgDailyKg(r);
+    put(`E${row}`, [cap, d ? `${mfgLot(r)}lot×${Number(r.qty).toLocaleString()}kg` : ''].filter(Boolean).join(' / '));
     if (r.cnt) ws.getCell(`F${row}`).value = r.cnt;
   });
+  // 제조 일 CAPA 수기 기입란(54행)에 설비 기준 합계를 함께 표기
+  const mt = mfgTotals(c.mfg_equip_tbl);
+  if (mt.day && rec.type !== 'PKG') {
+    ws.getCell('I54').value = `${c.mfg_capa != null && c.mfg_capa !== '' ? c.mfg_capa + ' lot / ' : ''}일 ${mt.day.toLocaleString()}kg · 월(${MFG_MONTH_DAYS}일) ${mt.month.toLocaleString()}kg`;
+  }
   (c.pkg_tbl || []).slice(0, 6).forEach((r, i) => {
     const row = 30 + i;
-    put(`H${row}`, r.name === '기타' ? (r.nameOther || '기타') : r.name);
+    put(`H${row}`, ((r.name === '기타' ? (r.nameOther || '기타') : r.name) || '') + (makerText(r) ? ` (${makerText(r)})` : ''));
     const tsp = tubeSpecText(r);
     if (tsp) ws.getCell(`J${row}`).value = tsp + (r.daily ? ` (${Number(r.daily).toLocaleString()}/일)` : '');
     else if (r.daily) ws.getCell(`J${row}`).value = Number(r.daily);
@@ -5340,7 +5445,7 @@ async function doExportExcel(opts = {}) {
   };
   fillItems(YN_DEF.mfg, 45, 52, isPkg);        // 제조관리 45~52
   put('I53', c.mfg_loss);                      // 제조 로스율
-  put('I54', c.mfg_capa);                      // 일 capa
+  if (!mt.day) put('I54', c.mfg_capa);         // 일 capa (설비 합계가 있으면 위에서 함께 표기)
   put('I55', c.mfg_headcount);                 // 제조인원
   fillItems(YN_DEF.mat, 57, 63);               // 자재관리 57~63
   fillItems(YN_DEF.pkg, 65, 75);               // 임가공  65~75
@@ -5584,8 +5689,9 @@ function buildChecklistHtml(rec) {
     <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;text-align:right;">${autoDaily.toLocaleString()}</td>
     <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;text-align:right;">${autoMonthly.toLocaleString()}</td>
     <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;text-align:right;">${(r.kolma||0).toLocaleString()}</td>
-    <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;color:#64748b;">${r.note||''}</td>
-  </tr>${tubeSpecText(r) ? `<tr><td colspan="7" style="padding:3px 6px 4px 18px;border:1px solid #e2e8f0;border-top:none;font-size:9px;color:#0f766e;background:#f0fdfa;">↳ 가능 파이수: ${escHtml(tubeSpecText(r))}</td></tr>` : ''}${pdfEquipPhotoRow(r, 7)}`; }).join('') || `<tr><td colspan="7" style="padding:8px;text-align:center;color:#94a3b8;font-size:9px;border:1px solid #e2e8f0;">등록된 설비 없음</td></tr>`;
+    <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;text-align:center;">${escHtml(makerText(r) || '—')}</td>
+    <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;color:#64748b;">${escHtml(r.note||'')}</td>
+  </tr>${tubeSpecText(r) ? `<tr><td colspan="8" style="padding:3px 6px 4px 18px;border:1px solid #e2e8f0;border-top:none;font-size:9px;color:#0f766e;background:#f0fdfa;">↳ 가능 파이수: ${escHtml(tubeSpecText(r))}</td></tr>` : ''}`; }).join('') || `<tr><td colspan="8" style="padding:8px;text-align:center;color:#94a3b8;font-size:9px;border:1px solid #e2e8f0;">등록된 설비 없음</td></tr>`;
 
   // 일CAPA · 월CAPA · 콜마배정 합계
   const capaTotalRow = capaTbl.length ? (() => {
@@ -5597,7 +5703,7 @@ function buildChecklistHtml(rec) {
       <td style="${c1}">${sd.toLocaleString()}</td>
       <td style="${c1}">${(sd*20).toLocaleString()}</td>
       <td style="${c1}">${sk.toLocaleString()}</td>
-      <td style="${c1}"></td>
+      <td colspan="2" style="${c1}"></td>
     </tr>`;
   })() : '';
 
@@ -5615,56 +5721,66 @@ function buildChecklistHtml(rec) {
     ? domainSection('1. 제조관리','mfg',dispMaxOf(rec,'mfg'),'#1e40af')
     : '';
 
-  // 제조 CAPA 현황 (설비규격 + 로스율·일CAPA·제조인원) — 제조업체만
+  // 제조 CAPA 현황 (로스율·일CAPA·제조인원 + 제조 설비 CAPA 표 + 제조설비 사진) — 제조업체만
   const mfgCapaSection = (() => {
     if (rec.type === 'PKG') return '';
     const tbl = c.mfg_equip_tbl || [];
-    const has = tbl.some(r => r.type || r.capacity || r.cnt || r.note);
+    const has = tbl.some(r => r.type || r.capacity || r.cnt || r.note || r.qty);
     const num = v => (v === null || v === undefined || v === '') ? '—' : Number(v).toLocaleString();
     const stat = (label, val, unit) => `<div style="flex:1;min-width:120px;border:1px solid #e2e8f0;border-radius:4px;padding:6px 9px;background:#f8fafc;">
         <div style="font-size:9px;color:#64748b;margin-bottom:2px;">${label}</div>
         <div style="font-size:14px;font-weight:800;color:#1e40af;">${num(val)}<span style="font-size:9px;font-weight:500;color:#94a3b8;margin-left:2px;">${unit}</span></div>
       </div>`;
-
+    const td = (v, al) => `<td style="padding:4px 5px;border:1px solid #e2e8f0;font-size:9px;text-align:${al || 'center'};">${v}</td>`;
+    const th = (v, w, al) => `<th style="background:#eff6ff;color:#1e40af;font-size:9px;padding:3px 4px;border:1px solid #cbd5e1;text-align:${al || 'center'};${w ? 'width:' + w + ';' : ''}">${v}</th>`;
+    const t = mfgTotals(tbl);
     const totalUnits = tbl.reduce((s2, r) => s2 + (Number(r.cnt) || 0), 0);
+    const tot = 'padding:5px 6px;border:1px solid #cbd5e1;font-size:9px;font-weight:700;background:#eef2ff;color:#1e40af;';
+
     const rows = has ? tbl.map((r, i) => {
       const aux = r.aux || {};
-      const auxTxt = [aux.oil && '유상', aux.water && '수상', aux.cold && '냉각'].filter(Boolean).join(' · ') || '—';
+      const auxTxt = [aux.oil && '유상', aux.water && '수상', aux.cold && '냉각'].filter(Boolean).join('·') || '—';
+      const d = mfgDailyKg(r);
       return `<tr>
-        <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;text-align:center;color:#94a3b8;">${i + 1}</td>
-        <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;">${escHtml((r.type === '기타' ? (r.typeOther || '기타') : r.type) || '—')}</td>
-        <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;text-align:center;">${escHtml((r.capacity === '기타' ? (r.capacityOther || '기타') : r.capacity) || '—')}</td>
-        <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;text-align:center;">${r.cnt || 0}</td>
-        <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;text-align:center;color:#475569;">${escHtml(auxTxt)}</td>
-        <td style="padding:4px 6px;border:1px solid #e2e8f0;font-size:9px;color:#64748b;">${escHtml(r.note || '')}</td>
-      </tr>${pdfEquipPhotoRow(r, 6)}`;
+        ${td(i + 1)}
+        ${td(escHtml((r.type === '기타' ? (r.typeOther || '기타') : r.type) || '—'), 'left')}
+        ${td(escHtml((r.capacity === '기타' ? (r.capacityOther || '기타') : r.capacity) || '—'))}
+        ${td(r.cnt || 0)}
+        ${td(mfgLot(r))}
+        ${td(r.qty ? Number(r.qty).toLocaleString() : '—', 'right')}
+        ${td(d ? '<b>' + d.toLocaleString() + '</b>' : '—', 'right')}
+        ${td(escHtml(auxTxt))}
+        ${td(escHtml(makerText(r) || '—'))}
+        ${td(escHtml(r.note || ''), 'left')}
+      </tr>`;
     }).join('') + `<tr>
-        <td colspan="3" style="padding:5px 6px;border:1px solid #cbd5e1;font-size:9px;font-weight:700;text-align:right;background:#eef2ff;color:#1e40af;">합계 (${tbl.length}종)</td>
-        <td style="padding:5px 6px;border:1px solid #cbd5e1;font-size:9px;font-weight:700;text-align:center;background:#eef2ff;color:#1e40af;">${totalUnits}</td>
-        <td colspan="2" style="border:1px solid #cbd5e1;background:#eef2ff;"></td>
+        <td colspan="3" style="${tot}text-align:right;">합계 (${tbl.length}종)</td>
+        <td style="${tot}text-align:center;">${totalUnits}</td>
+        <td colspan="2" style="${tot}text-align:right;">일 총 제조가능량</td>
+        <td style="${tot}text-align:right;">${t.day ? t.day.toLocaleString() + ' kg' : '—'}</td>
+        <td colspan="2" style="${tot}text-align:right;">월 총 제조가능량 (${MFG_MONTH_DAYS}일)</td>
+        <td style="${tot}text-align:right;">${t.month ? t.month.toLocaleString() + ' kg' : '—'}</td>
       </tr>`
-      : `<tr><td colspan="6" style="padding:8px;text-align:center;color:#94a3b8;font-size:9px;border:1px solid #e2e8f0;">등록된 설비 없음</td></tr>`;
+      : `<tr><td colspan="10" style="padding:8px;text-align:center;color:#94a3b8;font-size:9px;border:1px solid #e2e8f0;">등록된 설비 없음</td></tr>`;
 
     return `<div style="margin-bottom:10px;">
       <div style="background:#1e40af;color:#fff;padding:4px 10px;border-radius:4px 4px 0 0;font-size:10px;font-weight:700;">제조 CAPA 현황</div>
       <div style="border:1px solid #cbd5e1;border-top:none;padding:8px;">
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
           ${stat('제조 로스율', c.mfg_loss, '%')}
-          ${stat('일 CAPA', c.mfg_capa, 'lot')}
+          ${stat('일 총 제조가능량', t.day || '', 'kg')}
+          ${stat(`월 총 제조가능량 (${MFG_MONTH_DAYS}일)`, t.month || '', 'kg')}
           ${stat('제조인원', c.mfg_headcount, '명')}
         </div>
-        <div style="font-size:9px;font-weight:700;color:#64748b;margin-bottom:4px;">설비규격 <span style="font-weight:400;color:#94a3b8;">(참고정보 · 비점수)</span></div>
+        <div style="font-size:9px;font-weight:700;color:#64748b;margin-bottom:4px;">제조 설비 CAPA <span style="font-weight:400;color:#94a3b8;">(일CAPA = 보유대수 × 설비CAPA(lot) × 제조량)</span></div>
         <table style="width:100%;border-collapse:collapse;border:1px solid #cbd5e1;">
           <thead><tr>
-            <th style="background:#eff6ff;color:#1e40af;font-size:9px;padding:3px;border:1px solid #cbd5e1;width:6%;">No</th>
-            <th style="background:#eff6ff;color:#1e40af;font-size:9px;padding:3px 6px;border:1px solid #cbd5e1;text-align:left;">종류</th>
-            <th style="background:#eff6ff;color:#1e40af;font-size:9px;padding:3px;border:1px solid #cbd5e1;width:14%;">용량</th>
-            <th style="background:#eff6ff;color:#1e40af;font-size:9px;padding:3px;border:1px solid #cbd5e1;width:12%;">보유대수</th>
-            <th style="background:#eff6ff;color:#1e40af;font-size:9px;padding:3px;border:1px solid #cbd5e1;width:20%;">보조가마</th>
-            <th style="background:#eff6ff;color:#1e40af;font-size:9px;padding:3px 6px;border:1px solid #cbd5e1;text-align:left;width:22%;">비고</th>
+            ${th('No','5%')}${th('종류','','left')}${th('용량','8%')}${th('보유<br>대수','7%')}${th('설비CAPA<br>(lot)','8%')}
+            ${th('제조량<br>(kg)','9%')}${th('일CAPA<br>(kg)','10%')}${th('보조가마','10%')}${th('제조사','9%')}${th('비고','12%','left')}
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>
+        ${pdfEquipPhotoBlock('제조설비 사진', 'mfg_equip_tbl', tbl)}
       </div>
     </div>`;
   })();
@@ -5741,10 +5857,13 @@ function buildChecklistHtml(rec) {
         <th style="background:#f0fdfa;color:#0f766e;font-size:9px;padding:3px;border:1px solid #cbd5e1;text-align:center;">일CAPA</th>
         <th style="background:#f0fdfa;color:#0f766e;font-size:9px;padding:3px;border:1px solid #cbd5e1;text-align:center;">월CAPA<br>(20일기준)</th>
         <th style="background:#f0fdfa;color:#0f766e;font-size:9px;padding:3px;border:1px solid #cbd5e1;text-align:center;">콜마배정</th>
+        <th style="background:#f0fdfa;color:#0f766e;font-size:9px;padding:3px;border:1px solid #cbd5e1;text-align:center;">제조사</th>
         <th style="background:#f0fdfa;color:#0f766e;font-size:9px;padding:3px 6px;border:1px solid #cbd5e1;text-align:left;">비고</th>
       </tr></thead>
       <tbody>${capaRows}${capaTotalRow}</tbody>
     </table>
+    ${(() => { const blk = pdfEquipPhotoBlock('생산설비 사진', 'pkg_tbl', capaTbl);
+      return blk ? `<div style="border:1px solid #cbd5e1;border-top:none;padding:0 8px 8px;">${blk}</div>` : ''; })()}
   </div>
   ${domainSection('4. 완제품관리','fin',dispMaxOf(rec,'fin'),'#be185d',pltRowHtml)}
   ${domainSection('5. 운영·거래조건','ops',dispMaxOf(rec,'ops'),'#7c3aed',isoRowHtml)}
@@ -5927,7 +6046,7 @@ function _initMobileLayout() {
 
 /* ══ 20. 초기화 ══ */
 /* 배포 버전 — 태블릿마다 같은 버전이 깔려 있는지 확인용 */
-const APP_VERSION = '2026.11.19';
+const APP_VERSION = '2026.11.30';
 
 /* ══ 21b. 저장소 영구보존 · 사용량 표시 ══
    브라우저는 공간이 부족하거나 오래 방문이 없으면 저장 데이터를 임의로 지웁니다.
