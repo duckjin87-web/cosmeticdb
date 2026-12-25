@@ -5,7 +5,7 @@
    - 외부 CDN(pptxgenjs): 캐시 우선 (한 번 받아두면 오프라인에서도 PPT 생성)
    평가 데이터는 IndexedDB에 있으므로 이 캐시와 무관하게 보존됩니다. */
 
-const VERSION    = 'v16';
+const VERSION    = 'v17';
 const APP_CACHE  = `cosmedb-app-${VERSION}`;
 const CDN_CACHE  = `cosmedb-cdn-${VERSION}`;
 
@@ -50,13 +50,19 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
 
+  // 0) 공유 저장 API · 로그인(Cloudflare Access) 경로는 캐시하지 않고 그대로 통과
+  if (sameOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/cdn-cgi/'))) return;
+
   // 1) 화면 이동 — 네트워크 우선
   if (req.mode === 'navigate') {
     event.respondWith((async () => {
       try {
         const fresh = await fetch(req);
-        const cache = await caches.open(APP_CACHE);
-        cache.put('./index.html', fresh.clone());
+        // 로그인 화면으로 넘어가는 응답(리디렉트)이나 오류 화면은 앱 화면으로 저장하지 않음
+        if (fresh.ok && fresh.type === 'basic' && !fresh.redirected) {
+          const cache = await caches.open(APP_CACHE);
+          cache.put('./index.html', fresh.clone());
+        }
         return fresh;
       } catch (e) {
         const cache  = await caches.open(APP_CACHE);
@@ -89,7 +95,7 @@ self.addEventListener('fetch', event => {
     const cache  = await caches.open(APP_CACHE);
     const cached = await cache.match(req);
     const network = fetch(req).then(res => {
-      if (res && res.ok) cache.put(req, res.clone());
+      if (res && res.ok && res.type === 'basic' && !res.redirected) cache.put(req, res.clone());
       return res;
     }).catch(() => null);
     return cached || (await network) || new Response('', { status: 504 });

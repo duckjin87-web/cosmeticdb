@@ -427,6 +427,14 @@ body{background:var(--s1);color:var(--txt);
 .capa-stepper input::-webkit-outer-spin-button,.capa-stepper input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
 .capa-step-btn{width:30px;height:30px;border:1px solid var(--bd);border-radius:4px;background:var(--s3);color:var(--txt2);font-size:18px;line-height:1;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
 .capa-step-btn:hover{background:var(--cyn);color:#fff;border-color:var(--cyn);}
+/* 공유 저장 상태 표시 */
+.sync-bar{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;border-radius:8px;padding:6px 10px;margin-bottom:7px;cursor:pointer;border:1px solid var(--bd);background:var(--s3);color:var(--txt2);}
+.sync-bar .sync-txt{flex:1;min-width:0;}
+.sync-bar .sync-more{font-weight:400;color:var(--txt3);}
+.sync-bar.ok{color:#15803d;}
+.sync-bar.warn{color:#b45309;}
+.sync-bar.err{color:var(--red);border-color:var(--red);}
+.sync-bar.busy{color:var(--txt3);}
 /* 메일 발송 */
 .mail-overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px;}
 .mail-panel{background:var(--s2);border-radius:12px;width:min(760px,100%);max-height:94vh;display:flex;flex-direction:column;overflow:hidden;}
@@ -1004,6 +1012,8 @@ td.mfg-total{display:table-cell;text-align:right;}
           style="display:none;flex:1;font-size:10px;border-color:var(--cyn);color:var(--cyn);">📲 앱설치</button>
       </div>
       <div id="storage-info" style="display:none;font-size:10px;margin-bottom:7px;line-height:1.4;"></div>
+      <div id="sync-bar" class="sync-bar" style="display:none" onclick="openSyncPanel()" role="button" tabindex="0" title="공유 저장 상태 · 휴지통">
+        <span class="sync-txt"></span><span class="sync-more">상세 ›</span></div>
       <div class="eval-filter-tabs">
         <span class="eval-ftab on" data-f="ALL" onclick="setFilter(this,'ALL')">전체</span>
         <span class="eval-ftab" data-f="WAIT" onclick="setFilter(this,'WAIT')">평가대기</span>
@@ -1451,6 +1461,7 @@ td.mfg-total{display:table-cell;text-align:right;}
         <button class="btn report" onclick="exportInternalReport()"
           title="내부보고용 PPTX 다운로드 (가로형 4슬라이드)">📄 내부보고용</button>
         <button class="btn" onclick="openMailDialog()" title="평가 결과를 메일로 발송">✉️ 메일 발송</button>
+        <button class="btn sync-only" style="display:none" onclick="openVersionDialog()" title="서버에 저장된 이전 판 보기·되돌리기">🕘 수정 이력</button>
         <button class="btn" onclick="fsaChooseSaveFolder()" title="원드라이브 동기화 폴더 등 저장 위치를 지정하면 Excel/PPTX가 다운로드 대신 해당 폴더에 바로 저장됩니다.">📁 저장 폴더 설정</button>
         <span id="fsaStatus" style="font-size:12px;color:var(--muted);align-self:center;"></span>
         <button class="btn" onclick="exportEvalCSV()" style="margin-left:auto;">📥 CSV 내보내기</button>
@@ -1726,6 +1737,7 @@ function loadRecords() {
 }
 function saveRecords(r) {
   _recordsCache = r;
+  syncNoteSave(r);
   idbSet(IDB_KEY, r).catch(e => {
     console.error('IndexedDB 저장 실패', e);
     toast('저장 실패: ' + (e && e.message ? e.message : '알 수 없는 오류'), 'err');
@@ -1754,6 +1766,406 @@ function upsertRecord(rec) {
   rec.updatedAt = new Date().toISOString();
   if (idx >= 0) recs[idx] = rec; else recs.unshift(rec);
   saveRecords(recs);
+}
+
+/* ══ 3b. 공유 저장 동기화 (Cloudflare Pages 배포에서만 동작) ══
+   - 저장은 언제나 기기(IndexedDB)에 먼저 하고, 서버(/api)에는 뒤따라 올린다.
+   - /api/me 가 응답하는 주소(Cloudflare)에서만 켜진다. 그 외 주소(기존 배포·파일)는 지금처럼 동작.
+   - 사진(data:image/…)은 서버 사본에서 "r2:<해시>"로 바꾸고 파일은 따로 올린다.
+   - 같은 평가를 두 곳에서 고치면 나중 저장본이 남고, 밀린 쪽은 서버 이력에 보관된다. */
+const SYNC_META_KEY  = 'syncmeta';
+const SYNC_PUSH_WAIT = 4000;     // 마지막 수정 후 이 시간 뒤에 전송
+const SYNC_PULL_EVERY = 60000;   // 화면이 켜져 있는 동안 받아오기 주기
+const SAMPLE_IDS = new Set(SAMPLE_RECORDS.map(r => r.id));
+const SYNC = {
+  on: false, email: '', state: 'off',      // off | ok | busy | wait | offline | login | error
+  meta: { lastPull: 0, known: {}, dirty: [], deleted: [], photos: {} },
+  pushTimer: null, pullTimer: null, running: false, again: false,
+  hashCache: new Map(), photoCache: new Map(), lastError: '', lastOkAt: 0,
+};
+
+function syncSaveMeta() {
+  return idbSet(SYNC_META_KEY, SYNC.meta).catch(e => console.error('동기화 정보 저장 실패', e));
+}
+
+// saveRecords 가 부를 때마다: 바뀐 평가는 "보낼 목록", 사라진 평가는 "삭제 목록"에 올린다
+function syncNoteSave(recs) {
+  if (!SYNC.on) return;
+  const m = SYNC.meta, dirty = new Set(m.dirty), del = new Set(m.deleted), ids = new Set();
+  for (const r of recs) {
+    if (!r || !r.id || SAMPLE_IDS.has(r.id)) continue;
+    ids.add(r.id);
+    if (m.known[r.id] !== r.updatedAt) dirty.add(r.id);
+    del.delete(r.id);
+  }
+  for (const id of Object.keys(m.known)) if (!ids.has(id)) { del.add(id); dirty.delete(id); }
+  for (const id of [...dirty]) if (!ids.has(id)) dirty.delete(id);
+  m.dirty = [...dirty]; m.deleted = [...del];
+  syncSaveMeta();
+  syncRender();
+  if (m.dirty.length || m.deleted.length) syncSchedulePush();
+}
+
+function syncSchedulePush(ms) {
+  clearTimeout(SYNC.pushTimer);
+  SYNC.pushTimer = setTimeout(() => syncRun(), ms == null ? SYNC_PUSH_WAIT : ms);
+}
+
+async function syncFetch(path, opts = {}) {
+  let res;
+  try {
+    res = await fetch('/api/' + path, { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', ...opts });
+  } catch (e) {
+    const err = new Error('오프라인'); err.kind = 'offline'; throw err;
+  }
+  if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
+    const err = new Error('로그인 필요'); err.kind = 'login'; throw err;
+  }
+  const isJson = (res.headers.get('Content-Type') || '').includes('application/json');
+  if (!isJson && !res.ok) { const err = new Error('서버 응답 ' + res.status); err.kind = 'error'; throw err; }
+  if (!isJson) {
+    if (opts.raw) return res;
+    const err = new Error('로그인 필요'); err.kind = 'login'; throw err;   // 로그인 화면(HTML)이 돌아온 경우
+  }
+  if (opts.raw) return res;
+  const data = await res.json();
+  if (!res.ok) { const err = new Error(data.error || ('서버 응답 ' + res.status)); err.kind = res.status === 503 ? 'setup' : 'error'; throw err; }
+  return data;
+}
+
+/* 사진 분리/복원 */
+async function syncHashOf(b64) {
+  let h = SYNC.hashCache.get(b64);
+  if (h) return h;
+  const bin = atob(b64), buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+  h = Array.from(d, b => b.toString(16).padStart(2, '0')).join('');
+  SYNC.hashCache.set(b64, h);
+  return h;
+}
+async function syncUploadPhoto(hash, mime, b64) {
+  if (SYNC.meta.photos[hash]) return;
+  const bin = atob(b64), buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  await syncFetch('photos/' + hash, { method: 'PUT', headers: { 'Content-Type': mime }, body: buf });
+  SYNC.meta.photos[hash] = 1;
+}
+async function syncStrip(v) {
+  if (typeof v === 'string') {
+    const mt = /^data:(image\/[a-z+.-]+);base64,(.+)$/s.exec(v);
+    if (!mt) return v;
+    const h = await syncHashOf(mt[2]);
+    await syncUploadPhoto(h, mt[1], mt[2]);
+    SYNC.photoCache.set(h, v);
+    return 'r2:' + h;
+  }
+  if (Array.isArray(v)) { const out = []; for (const x of v) out.push(await syncStrip(x)); return out; }
+  if (v && typeof v === 'object') { const out = {}; for (const k of Object.keys(v)) out[k] = await syncStrip(v[k]); return out; }
+  return v;
+}
+async function syncPhotoData(hash) {
+  if (SYNC.photoCache.has(hash)) return SYNC.photoCache.get(hash);
+  const res = await syncFetch('photos/' + hash, { raw: true, cache: 'default' });
+  if (!res.ok) throw new Error('사진 받기 실패 ' + res.status);
+  const blob = await res.blob();
+  const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => no(fr.error); fr.readAsDataURL(blob); });
+  SYNC.photoCache.set(hash, url);
+  const mt = /^data:[^;]+;base64,(.+)$/s.exec(url);
+  if (mt) SYNC.hashCache.set(mt[1], hash);
+  SYNC.meta.photos[hash] = 1;
+  return url;
+}
+async function syncHydrate(v) {
+  if (typeof v === 'string') { const mt = /^r2:([a-f0-9]{64})$/.exec(v); return mt ? syncPhotoData(mt[1]) : v; }
+  if (Array.isArray(v)) { const out = []; for (const x of v) out.push(await syncHydrate(x)); return out; }
+  if (v && typeof v === 'object') { const out = {}; for (const k of Object.keys(v)) out[k] = await syncHydrate(v[k]); return out; }
+  return v;
+}
+
+// 서버 판을 기기에 반영 (saveRecords 를 거치지만 known 을 먼저 맞춰 다시 보내지 않게 함)
+function syncApplyLocal(id, rec) {
+  const m = SYNC.meta;
+  const recs = loadRecords().slice();
+  const idx = recs.findIndex(r => r.id === id);
+  if (rec) { m.known[id] = rec.updatedAt; if (idx >= 0) recs[idx] = rec; else recs.unshift(rec); }
+  else { delete m.known[id]; if (idx >= 0) recs.splice(idx, 1); }
+  m.dirty = m.dirty.filter(x => x !== id);
+  m.deleted = m.deleted.filter(x => x !== id);
+  saveRecords(recs);
+}
+
+async function syncPushOne(id) {
+  const rec = loadRecords().find(r => r.id === id);
+  if (!rec) return;
+  const sentAt = rec.updatedAt;
+  const data = await syncStrip(rec);
+  const r = await syncFetch('records/' + encodeURIComponent(id), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data, updatedAt: sentAt }),
+  });
+  const now = loadRecords().find(x => x.id === id);
+  if (r.ok) {
+    SYNC.meta.known[id] = sentAt;
+    if (now && now.updatedAt === sentAt) SYNC.meta.dirty = SYNC.meta.dirty.filter(x => x !== id);
+  } else if (r.deleted) {
+    if (now && now.updatedAt === sentAt) { syncApplyLocal(id, null); if (currentId === id) closeDet(); renderEvalList(); }
+    toast(`"${rec.companyName || id}"는 다른 기기에서 삭제되었습니다. 수정 내용은 서버 이력에 남겼습니다.`, 'err');
+  } else if (r.conflict && r.record && r.record.data) {
+    if (currentId !== id) {
+      syncApplyLocal(id, await syncHydrate(r.record.data));
+      renderEvalList();
+    } else {
+      SYNC.meta.known[id] = r.record.updatedAt;   // 화면을 닫으면 다음 받기에서 최신본으로 바뀜
+    }
+    toast(`"${rec.companyName || id}"는 다른 기기에서 더 나중에 수정되었습니다. 이 기기의 수정 내용은 이력에 남겼습니다.`, 'err');
+  }
+}
+
+async function syncPush() {
+  for (const id of SYNC.meta.deleted.slice()) {
+    await syncFetch('records/' + encodeURIComponent(id), { method: 'DELETE' });
+    SYNC.meta.deleted = SYNC.meta.deleted.filter(x => x !== id);
+    delete SYNC.meta.known[id];
+    await syncSaveMeta();
+  }
+  for (const id of SYNC.meta.dirty.slice()) {
+    await syncPushOne(id);
+    await syncSaveMeta();
+    syncRender();
+  }
+}
+
+async function syncPull() {
+  let changed = false, since = SYNC.meta.lastPull || 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const page = await syncFetch('records?since=' + since);
+    for (const row of page.records) {
+      const local = loadRecords().find(r => r.id === row.id);
+      const dirty = SYNC.meta.dirty.includes(row.id);
+      if (row.deletedAt) {
+        if (local && dirty && Date.parse(local.updatedAt) > row.deletedAt) continue;   // 삭제 뒤에 고친 내용 → 되살림(다음 전송)
+        if (local || SYNC.meta.known[row.id]) {
+          if (currentId === row.id) closeDet();
+          syncApplyLocal(row.id, null); changed = true;
+        }
+        continue;
+      }
+      if (local && local.updatedAt === row.updatedAt) { SYNC.meta.known[row.id] = row.updatedAt; continue; }
+      if (local && dirty && Date.parse(local.updatedAt) >= Date.parse(row.updatedAt)) continue;   // 이 기기가 더 최신 → 보낼 것
+      if (currentId === row.id) { SYNC.again = true; continue; }   // 보고 있는 평가는 닫은 뒤에 반영
+      syncApplyLocal(row.id, await syncHydrate(row.data)); changed = true;
+    }
+    since = page.next || since;
+    if (!SYNC.again) SYNC.meta.lastPull = since;
+    await syncSaveMeta();
+    if (!page.more) break;
+  }
+  if (changed) renderEvalList();
+}
+
+async function syncRun() {
+  if (!SYNC.on) return;
+  if (SYNC.running) { SYNC.again = true; return; }
+  SYNC.running = true; SYNC.again = false;
+  SYNC.state = 'busy'; syncRender();
+  try {
+    if (!SYNC.meta.email) {               // 설정이 늦게 끝난 경우: 로그인 확인 후 기기 평가를 보낼 목록에 올림
+      const me = await syncFetch('me');
+      SYNC.meta.email = SYNC.email = me.email;
+      syncNoteSave(loadRecords());
+    }
+    await syncPush();
+    await syncPull();
+    SYNC.state = 'ok'; SYNC.lastError = ''; SYNC.lastOkAt = Date.now();
+  } catch (e) {
+    SYNC.state = e.kind === 'offline' ? 'offline' : e.kind === 'login' ? 'login' : 'error';
+    SYNC.lastError = e.message || String(e);
+    console.warn('동기화 실패', e);
+  } finally {
+    SYNC.running = false;
+    await syncSaveMeta();
+    syncRender();
+    if (SYNC.state === 'ok' && (SYNC.meta.dirty.length || SYNC.meta.deleted.length)) syncSchedulePush(1000);
+  }
+}
+
+function syncStatusText() {
+  const n = SYNC.meta.dirty.length + SYNC.meta.deleted.length;
+  switch (SYNC.state) {
+    case 'busy':    return ['☁️ 동기화 중…', 'busy'];
+    case 'offline': return [`☁️ 오프라인${n ? ` · 대기 ${n}건` : ''}`, 'warn'];
+    case 'login':   return [`🔑 다시 로그인 필요${n ? ` · 대기 ${n}건` : ''}`, 'err'];
+    case 'error':   return [`⚠️ 동기화 오류${n ? ` · 대기 ${n}건` : ''}`, 'err'];
+    default:        return n ? [`☁️ 대기 ${n}건`, 'warn'] : ['☁️ 서버 반영 완료', 'ok'];
+  }
+}
+function syncRender() {
+  const el = document.getElementById('sync-bar');
+  if (!el) return;
+  el.style.display = SYNC.on ? 'flex' : 'none';
+  document.querySelectorAll('.sync-only').forEach(b => { b.style.display = SYNC.on ? '' : 'none'; });
+  if (!SYNC.on) return;
+  const [txt, cls] = syncStatusText();
+  el.className = 'sync-bar ' + cls;
+  el.querySelector('.sync-txt').textContent = txt;
+  const p = document.getElementById('syncPanelState');
+  if (p) p.innerHTML = syncPanelStateHtml();
+}
+
+async function initSync() {
+  if (!window.isSecureContext || !/^https?:$/.test(location.protocol) || !window.crypto || !crypto.subtle) return;
+  let me;
+  try { me = await syncFetch('me'); } catch (e) {
+    // 로그인 만료 상태로 시작했는데 이전에 동기화를 쓰던 기기라면 표시는 켜 둔다
+    // 또는 서버(API)는 있는데 설정이 덜 된 경우(503)에도 오류를 보여 준다
+    let prev = null; try { prev = await idbGet(SYNC_META_KEY); } catch (_) {}
+    if ((prev && prev.email) || e.kind === 'setup') {
+      if (prev) SYNC.meta = Object.assign(SYNC.meta, prev);
+      SYNC.on = true; SYNC.email = (prev && prev.email) || '';
+      SYNC.state = e.kind === 'offline' ? 'offline' : e.kind === 'login' ? 'login' : 'error';
+      SYNC.lastError = e.message; syncRender();
+      syncStartTimers();
+    }
+    return;
+  }
+  if (!me || !me.email) return;
+  try { const prev = await idbGet(SYNC_META_KEY); if (prev) SYNC.meta = Object.assign(SYNC.meta, prev); } catch (e) {}
+  const firstTime = !SYNC.meta.email;
+  SYNC.meta.email = me.email;
+  SYNC.on = true; SYNC.email = me.email; SYNC.state = 'busy';
+  syncNoteSave(loadRecords());          // 기기에만 있는 평가를 보낼 목록에 올림
+  syncRender();
+  await syncRun();
+  syncStartTimers();
+  if (firstTime) {
+    const mine = loadRecords().filter(r => !SAMPLE_IDS.has(r.id)).length;
+    if (!mine) setTimeout(() => openSyncPanel(true), 300);
+  }
+}
+function syncStartTimers() {
+  clearInterval(SYNC.pullTimer);
+  SYNC.pullTimer = setInterval(() => { if (document.visibilityState === 'visible') syncRun(); }, SYNC_PULL_EVERY);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncRun(); });
+  window.addEventListener('online', () => syncRun());
+}
+function syncLoginAgain() {
+  toast('로그인 화면으로 이동합니다. 기기에 저장된 평가는 그대로 남아 있습니다.');
+  setTimeout(() => location.reload(), 600);
+}
+
+/* 동기화 패널 (상태 · 휴지통) */
+function fmtDT(ms) {
+  if (!ms) return '-';
+  const d = new Date(ms), z = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+function syncPanelStateHtml() {
+  const [txt] = syncStatusText();
+  return `
+    <div class="mail-row"><span class="mail-k">로그인</span><span class="mail-from">${escHtml(SYNC.email || '-')}</span></div>
+    <div class="mail-row"><span class="mail-k">상태</span><span>${escHtml(txt)}</span></div>
+    <div class="mail-row"><span class="mail-k">마지막 반영</span><span>${fmtDT(SYNC.lastOkAt)}</span></div>
+    ${SYNC.lastError && SYNC.state !== 'ok' ? `<div class="mail-help" style="color:var(--red)">${escHtml(SYNC.lastError)}</div>` : ''}`;
+}
+function openSyncPanel(showMigrate) {
+  document.getElementById('syncOverlay')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'syncOverlay'; ov.className = 'mail-overlay';
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = `
+    <div class="mail-panel" role="dialog" aria-label="공유 저장">
+      <div class="mail-head"><div class="mail-title">☁️ 공유 저장</div>
+        <button class="btn" onclick="document.getElementById('syncOverlay').remove()">✕ 닫기</button></div>
+      <div class="mail-body">
+        <div id="syncPanelState">${syncPanelStateHtml()}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${SYNC.state === 'login'
+            ? `<button class="btn acc" onclick="syncLoginAgain()">🔑 다시 로그인</button>`
+            : `<button class="btn acc" onclick="syncRun()">🔄 지금 동기화</button>`}
+          <button class="btn" onclick="loadSyncTrash()">🗑️ 휴지통 보기</button>
+        </div>
+        <div class="mail-conf"${showMigrate ? ' open' : ''}>
+          <div style="font-size:14px;font-weight:700;color:var(--txt2);margin-bottom:6px;">기존 주소의 평가 옮기기</div>
+          <div class="mail-help" style="margin:0">
+            주소가 바뀌어 이 화면에는 기존 평가가 보이지 않을 수 있습니다. 데이터는 기존 주소 쪽에 그대로 있습니다.<br>
+            ① 같은 태블릿에서 <b>기존 주소</b>를 열고 💾 백업 → ② 이 화면에서 📂 복원으로 그 파일 선택 →
+            ③ 자동으로 서버에 올라가 다른 태블릿에서도 보입니다.
+          </div>
+        </div>
+        <div id="syncTrash"></div>
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+}
+async function loadSyncTrash() {
+  const box = document.getElementById('syncTrash');
+  if (!box) return;
+  box.innerHTML = '<div class="mail-help">불러오는 중…</div>';
+  try {
+    const { items } = await syncFetch('trash');
+    box.innerHTML = `<div style="font-size:14px;font-weight:700;color:var(--txt2);margin:4px 0 6px;">휴지통 (30일 뒤 완전 삭제)</div>` + (items.length
+      ? items.map(it => `<div class="mail-row" style="border-top:1px solid var(--bd);padding-top:8px;">
+          <div style="flex:1;min-width:0;"><b>${escHtml(it.companyName || it.id)}</b> <span style="color:var(--txt3);font-size:13px;">${escHtml(it.visitDate || '')}</span>
+            <div style="font-size:13px;color:var(--txt3);">삭제 ${fmtDT(it.deletedAt)} · ${escHtml(it.deletedBy || '')} · 완전 삭제 ${fmtDT(it.purgeAt).slice(0, 10)}</div></div>
+          <button class="btn" onclick="restoreSyncTrash('${escHtml(it.id)}')">↩️ 되살리기</button></div>`).join('')
+      : '<div class="mail-help">휴지통이 비어 있습니다.</div>');
+  } catch (e) {
+    box.innerHTML = `<div class="mail-help" style="color:var(--red)">휴지통을 불러오지 못했습니다: ${escHtml(e.message)}</div>`;
+  }
+}
+async function restoreSyncTrash(id) {
+  try {
+    await syncFetch('records/' + encodeURIComponent(id) + '/restore', { method: 'POST' });
+    await syncRun();
+    toast('평가를 되살렸습니다.', 'ok');
+    loadSyncTrash();
+  } catch (e) { toast('되살리기 실패: ' + e.message, 'err'); }
+}
+
+/* 수정 이력 (현재 평가) */
+const VER_REASON = { save: '저장 전 판', conflict: '충돌로 밀린 판', delete: '삭제 직전 판' };
+async function openVersionDialog() {
+  if (!currentId) { toast('평가 항목을 먼저 선택하세요.', 'err'); return; }
+  if (!SYNC.on) return;
+  const id = currentId, rec = getRecord(id);
+  document.getElementById('syncOverlay')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'syncOverlay'; ov.className = 'mail-overlay';
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = `
+    <div class="mail-panel" role="dialog" aria-label="수정 이력">
+      <div class="mail-head"><div class="mail-title">🕘 수정 이력 — ${escHtml(rec?.companyName || id)}</div>
+        <button class="btn" onclick="document.getElementById('syncOverlay').remove()">✕ 닫기</button></div>
+      <div class="mail-body" id="verBody"><div class="mail-help">불러오는 중…</div></div>
+    </div>`;
+  document.body.appendChild(ov);
+  const body = document.getElementById('verBody');
+  try {
+    if (SYNC.meta.dirty.includes(id)) await syncRun();
+    const { items } = await syncFetch('records/' + encodeURIComponent(id) + '/versions');
+    body.innerHTML = `<div class="mail-help">서버에 저장된 이전 판입니다. 되돌리면 지금 내용은 다시 이력에 남습니다.</div>` + (items.length
+      ? items.map(v => `<div class="mail-row" style="border-top:1px solid var(--bd);padding-top:8px;">
+          <div style="flex:1;min-width:0;"><b>${fmtDT(Date.parse(v.updatedAt) || v.savedTs)}</b>
+            <span style="font-size:13px;color:var(--txt3);"> · ${escHtml(v.updatedBy || '')} · ${VER_REASON[v.reason] || ''}</span></div>
+          <button class="btn" onclick="restoreVersion(${Number(v.vid)}, '${escHtml(id)}')">↩️ 이 판으로 되돌리기</button></div>`).join('')
+      : '<div class="mail-help">아직 이력이 없습니다. (같은 사람의 저장은 10분에 1개씩 남습니다)</div>');
+  } catch (e) {
+    body.innerHTML = `<div class="mail-help" style="color:var(--red)">이력을 불러오지 못했습니다: ${escHtml(e.message)}</div>`;
+  }
+}
+async function restoreVersion(vid, id) {
+  if (!confirm('이 판으로 되돌릴까요? 지금 내용은 이력에 남습니다.')) return;
+  try {
+    const v = await syncFetch('versions/' + vid);
+    if (v.evalId !== id) throw new Error('다른 평가의 이력입니다');
+    const data = await syncHydrate(v.data);
+    upsertRecord(data);                       // 새 시각으로 저장 → 서버에도 최신본으로 올라감
+    document.getElementById('syncOverlay')?.remove();
+    if (currentId === id) openEvalDet(id);
+    renderEvalList();
+    toast('이전 판으로 되돌렸습니다.', 'ok');
+  } catch (e) { toast('되돌리기 실패: ' + e.message, 'err'); }
 }
 
 /* ══ 4. 점수 계산 ══ */
@@ -3252,7 +3664,8 @@ function addToEvalFromDB(companyId, companyName) {
 function deleteRecord(id) {
   if (!id) return;
   const rec = getRecord(id);
-  if (!confirm(`"${rec?.companyName || id}" 평가를 삭제하시겠습니까?\n삭제된 데이터는 복구되지 않습니다.`)) return;
+  const msg = SYNC.on ? '삭제한 평가는 휴지통에서 30일 동안 되살릴 수 있습니다.' : '삭제된 데이터는 복구되지 않습니다.';
+  if (!confirm(`"${rec?.companyName || id}" 평가를 삭제하시겠습니까?\n${msg}`)) return;
   const recs = loadRecords().filter(r => r.id !== id);
   saveRecords(recs);
   closeDet();
@@ -6047,7 +6460,7 @@ function _initMobileLayout() {
 
 /* ══ 20. 초기화 ══ */
 /* 배포 버전 — 태블릿마다 같은 버전이 깔려 있는지 확인용 */
-const APP_VERSION = '2026.11.30b';
+const APP_VERSION = '2026.12.25';
 
 /* ══ 21b. 저장소 영구보존 · 사용량 표시 ══
    브라우저는 공간이 부족하거나 오래 방문이 없으면 저장 데이터를 임의로 지웁니다.
@@ -6213,6 +6626,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderEvalList();
   updateFsaStatus();
   initStorageGuard();
+  initSync();
 });
 </script>
 </body>
