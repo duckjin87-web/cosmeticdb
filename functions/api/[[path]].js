@@ -2,7 +2,7 @@
 
    바인딩 (Pages 프로젝트 → 설정 → 바인딩)
    - DB      : D1 데이터베이스 (schema.sql 적용)
-   - PHOTOS  : R2 버킷 (사진 파일)
+   - PHOTOS  : R2 버킷 (사진 파일) — 선택. 없으면 사진을 D1의 photo_blobs 표에 저장
    환경 변수 (Pages 프로젝트 → 설정 → 변수)
    - ACCESS_TEAM_DOMAIN : 예) myteam.cloudflareaccess.com
    - ACCESS_AUD         : Access 애플리케이션의 AUD 태그
@@ -17,6 +17,7 @@ const VERSION_GAP_MS  = 10 * 60 * 1000;   // 같은 평가의 이력은 10분에
 const VERSION_KEEP    = 50;               // 평가당 이력 최대 개수
 const PAGE_SIZE       = 40;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
+const MAX_PHOTO_DB    = 1_900_000;        // R2 없이 D1에 저장할 때 한 장 한도(D1 한 줄 약 2MB)
 const MAX_RECORD_LEN  = 1_800_000;        // D1 한 줄 한도(약 2MB) 아래로
 
 /* ── 공통 ── */
@@ -212,24 +213,31 @@ async function sha256Hex(buf) {
 async function putPhoto(env, hash, request, user) {
   const type = (request.headers.get('Content-Type') || '').split(';')[0].trim();
   if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) return fail(415, '이미지 형식만 저장할 수 있습니다');
-  const exists = await env.PHOTOS.head(hash);
+  const r2 = !!env.PHOTOS;
+  const exists = r2 ? await env.PHOTOS.head(hash)
+                    : await env.DB.prepare('SELECT 1 AS x FROM photo_blobs WHERE key = ?').bind(hash).first();
   if (exists) return json({ ok: true, existed: true });
   const buf = await request.arrayBuffer();
-  if (!buf.byteLength || buf.byteLength > MAX_PHOTO_BYTES) return fail(413, '사진 크기가 올바르지 않습니다');
+  if (!buf.byteLength || buf.byteLength > (r2 ? MAX_PHOTO_BYTES : MAX_PHOTO_DB)) return fail(413, '사진 크기가 올바르지 않습니다');
   if (await sha256Hex(buf) !== hash) return fail(400, '사진 확인값이 맞지 않습니다');
-  await env.PHOTOS.put(hash, buf, { httpMetadata: { contentType: type } });
+  if (r2) await env.PHOTOS.put(hash, buf, { httpMetadata: { contentType: type } });
+  else await env.DB.prepare('INSERT OR IGNORE INTO photo_blobs (key, content_type, data) VALUES (?,?,?)').bind(hash, type, buf).run();
   await env.DB.prepare('INSERT OR IGNORE INTO photos (key, size, content_type, created_by, created_ts) VALUES (?,?,?,?,?)')
     .bind(hash, buf.byteLength, type, user.email, Date.now()).run();
   return json({ ok: true });
 }
 
 async function getPhoto(env, hash) {
-  const obj = await env.PHOTOS.get(hash);
-  if (!obj) return fail(404, '사진이 없습니다');
-  return new Response(obj.body, { headers: {
-    'Content-Type': (obj.httpMetadata && obj.httpMetadata.contentType) || 'application/octet-stream',
-    'Cache-Control': 'private, max-age=31536000, immutable',
-  } });
+  const cache = 'private, max-age=31536000, immutable';
+  if (env.PHOTOS) {
+    const obj = await env.PHOTOS.get(hash);
+    if (obj) return new Response(obj.body, { headers: {
+      'Content-Type': (obj.httpMetadata && obj.httpMetadata.contentType) || 'application/octet-stream', 'Cache-Control': cache } });
+  }
+  // R2가 없거나(또는 R2 도입 전에 D1에 저장된 사진) → D1에서 찾기
+  const row = await env.DB.prepare('SELECT content_type, data FROM photo_blobs WHERE key = ?').bind(hash).first();
+  if (!row) return fail(404, '사진이 없습니다');
+  return new Response(new Uint8Array(row.data), { headers: { 'Content-Type': row.content_type || 'application/octet-stream', 'Cache-Control': cache } });
 }
 
 /* ── 라우터 ── */
@@ -242,7 +250,7 @@ export async function onRequest(context) {
   const user = await verifyAccess(request, env);
   if (user && user.misconfigured) return fail(503, '서버 설정이 끝나지 않았습니다 (ACCESS_TEAM_DOMAIN / ACCESS_AUD)');
   if (!user) return fail(401, '로그인이 필요합니다');
-  if (!env.DB || !env.PHOTOS) return fail(503, '서버 설정이 끝나지 않았습니다 (DB / PHOTOS 바인딩)');
+  if (!env.DB) return fail(503, '서버 설정이 끝나지 않았습니다 (DB 바인딩)');
 
   // 다른 사이트에서 로그인 쿠키를 이용해 쓰기 요청을 보내지 못하게 막는다
   if (m !== 'GET' && m !== 'HEAD') {

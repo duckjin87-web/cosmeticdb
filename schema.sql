@@ -36,3 +36,10 @@ CREATE TABLE IF NOT EXISTS photos (
   created_by   TEXT,
   created_ts   INTEGER
 );
+
+-- R2 없이 쓸 때 사진 파일 자체 (한 장 약 1.9MB 이하)
+CREATE TABLE IF NOT EXISTS photo_blobs (
+  key          TEXT PRIMARY KEY,
+  content_type TEXT,
+  data         BLOB NOT NULL
+);
