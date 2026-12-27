@@ -1,5 +1,5 @@
 // Cloudflare Workers 배포 설정 (대시보드의 Deploy command: npx wrangler deploy)
-// DB·사진 저장소를 만든 뒤 d1_databases / r2_buckets 항목을 추가합니다.
+// 사진 저장소(R2)를 쓰게 되면 r2_buckets 에 binding "PHOTOS" 를 추가합니다.
 {
   "name": "cosmeticdb",
   "main": "worker.js",
@@ -11,5 +11,9 @@
   },
   // 대시보드에서 넣은 변수(ACCESS_TEAM_DOMAIN, ACCESS_AUD)를 배포 때 지우지 않음
   "keep_vars": true,
+  // 평가·사진 저장 DB (사진 저장소 R2는 쓰지 않음 → 사진도 이 DB에 저장)
+  "d1_databases": [
+    { "binding": "DB", "database_name": "cosmedb", "database_id": "c3cf246c-a89b-4678-8606-8ce66393e699" }
+  ],
   "observability": { "enabled": true }
 }
