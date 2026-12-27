@@ -600,6 +600,71 @@ body{background:var(--s1);color:var(--txt);
   .tab-slider{transition:none!important;}
 }
 
+/* ══ 월별 통계 ══ */
+.view-tabs{display:flex;gap:4px;margin-bottom:9px;padding:4px;border-radius:10px;background:var(--st-track);}
+.view-tab{flex:1;min-height:40px;border:0;border-radius:7px;background:transparent;color:var(--st-mut);font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background-color .25s,color .25s;}
+.view-tab.on{background:var(--st-card);color:var(--txt);font-weight:700;}
+:root{--st-track:#d9e0ea;--st-card:#f8fafc;--st-mut:#566079;--st-line:#d3dae5;--st-line2:#aeb8c9;--st-alt:#edf1f8;
+  --st-done:#34467a;--st-draft:#8fa5d1;--st-wait:#c9d1df;--st-drop:#d9661f;
+  --h1:#d5dfef;--h2:#aebfdf;--h3:#6078ae;--h4:#34467a;}
+:root[data-ui-theme="bw"]{--st-track:#e3e3e3;--st-card:#fff;--st-mut:#444;--st-line:#bbb;--st-line2:#000;--st-alt:#f4f4f4;
+  --st-done:#111;--st-draft:#777;--st-wait:#ccc;--st-drop:#fff;
+  --h1:#eee;--h2:#ccc;--h3:#666;--h4:#111;}
+#stats-view{height:100%;overflow:auto;padding:20px 24px 32px;background:var(--neu);-webkit-overflow-scrolling:touch;}
+[data-ui-theme="bw"] #stats-view{background:#fff;}
+.st-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;margin-bottom:14px;}
+.st-year{display:flex;align-items:center;gap:2px;font-size:17px;font-weight:700;}
+.st-year button{width:44px;height:44px;border:0;background:none;color:var(--txt);font-size:22px;cursor:pointer;border-radius:8px;}
+.st-year button[disabled]{opacity:.25;cursor:default;}
+.st-out{display:flex;gap:10px;}
+.st-out .btn{min-height:44px;}
+.st-h{font-size:27px;line-height:1.3;font-weight:700;letter-spacing:-.02em;color:var(--txt);margin:0 0 14px;word-break:keep-all;}
+.st-dims{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--st-track);border-radius:10px;padding:4px;margin-bottom:14px;}
+.st-dims button{min-height:42px;padding:0 16px;border:0;border-radius:7px;background:transparent;color:var(--st-mut);font:inherit;font-size:15px;font-weight:600;cursor:pointer;transition:background-color .25s,color .25s;}
+.st-dims button.on{background:var(--st-card);color:var(--txt);}
+.st-box{background:var(--st-card);border-radius:12px;padding:4px 14px;overflow-x:auto;}
+[data-ui-theme="bw"] .st-box,[data-ui-theme="bw"] .view-tabs,[data-ui-theme="bw"] .st-dims{border:1px solid #000;border-radius:0;}
+.st-tb{width:100%;min-width:700px;border-collapse:separate;border-spacing:0;font-size:15px;color:var(--txt);}
+.st-tb .av{padding-right:14px;}
+.st-tb th,.st-tb td{padding:0 6px;height:42px;text-align:right;border-bottom:1px solid var(--st-line);white-space:nowrap;}
+.st-tb thead th{height:46px;font-size:14px;font-weight:600;color:var(--st-mut);border-bottom-color:var(--st-line2);}
+.st-tb thead th.dm{white-space:normal;word-break:keep-all;line-height:1.25;}
+.st-tb .l{text-align:left;}
+.st-tb .dm{background:var(--st-alt);text-align:center;}
+.st-tb tbody th,.st-tb tfoot th{font-weight:600;}
+.st-tb tfoot th,.st-tb tfoot td{height:52px;font-size:17px;font-weight:700;border-bottom:0;}
+.st-tb .z{color:var(--st-mut);opacity:.55;}
+.st-tb tr.m{cursor:pointer;transition:background-color .2s;}
+.st-tb tr.m:hover,.st-tb tr.m.on{background:var(--st-alt);}
+.st-mbtn{border:0;background:none;font:inherit;font-weight:600;color:inherit;cursor:pointer;min-height:42px;padding:0;}
+.st-n{display:flex;align-items:center;gap:10px;}
+.st-n b{min-width:18px;}
+.st-bar{display:flex;gap:2px;height:16px;}
+.st-bar i,.st-key i{display:block;border-radius:2px;}
+[data-ui-theme="bw"] .st-bar i,[data-ui-theme="bw"] .st-key i{border:1px solid #000;border-radius:0;}
+.st-DONE{background:var(--st-done);}.st-DRAFT{background:var(--st-draft);}.st-CANDIDATE{background:var(--st-wait);}.st-DROP{background:var(--st-drop);}
+.st-heat{display:inline-block;min-width:36px;padding:3px 0;border-radius:6px;font-weight:600;}
+.st-heat.h1{background:var(--h1);}.st-heat.h2{background:var(--h2);}.st-heat.h3{background:var(--h3);color:#fff;}.st-heat.h4{background:var(--h4);color:#fff;}
+.st-tb tr.sub>td{height:auto;padding:2px 0 12px;white-space:normal;text-align:left;background:var(--st-alt);}
+.st-vis{display:grid;grid-template-columns:56px minmax(0,1fr) 84px 64px 56px;gap:12px;align-items:center;width:100%;min-height:44px;padding:0 14px;border:0;border-top:1px solid var(--st-line);background:none;font:inherit;font-size:15px;color:var(--txt);text-align:left;cursor:pointer;}
+.st-vis:first-child{border-top:0;}
+.st-vis b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.st-vis span{color:var(--st-mut);}
+.st-vis .p{text-align:right;color:var(--txt);font-weight:700;}
+.st-key{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:14px;color:var(--st-mut);}
+.st-key span{display:flex;align-items:center;gap:7px;}
+.st-key i{width:14px;height:14px;}
+.st-note{margin-top:8px;font-size:14px;line-height:1.6;color:var(--st-mut);word-break:keep-all;}
+.st-none{padding:48px 0;text-align:center;font-size:16px;color:var(--st-mut);}
+#stats-view button:focus-visible,.view-tab:focus-visible{outline:2px solid var(--navy);outline-offset:2px;}
+@keyframes stGrow{from{transform:scaleX(0);}}
+@keyframes stRise{from{opacity:0;transform:translateY(8px);}}
+.st-anim .st-bar{transform-origin:left;animation:stGrow .6s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--i)*40ms);}
+.st-anim .st-heat{animation:stRise .3s ease-out backwards;animation-delay:calc(var(--i)*22ms);}
+.st-swap .st-heat,.st-open .st-vis{animation:stRise .3s ease-out backwards;animation-delay:calc(var(--i)*22ms);}
+@media (max-width:640px){#stats-view{padding:14px 12px 28px;}.st-top{padding-left:46px;}.st-h{font-size:21px;}}
+@media (prefers-reduced-motion:reduce){#stats-view *,.view-tab{animation:none!important;transition:none!important;}}
+
 /* 사진자료 모음 */
 .gal-overlay{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9000;display:flex;align-items:stretch;justify-content:center;padding:18px;}
 .gal-panel{background:var(--s2);border-radius:12px;width:min(1100px,100%);display:flex;flex-direction:column;overflow:hidden;}
@@ -1009,6 +1074,10 @@ td.mfg-total{display:table-cell;text-align:right;}
         <span class="eval-list-title">신규처 등록평가</span>
         <button class="btn sm acc" onclick="openEvalAdd()">+ 신규평가</button>
       </div>
+      <div class="view-tabs">
+        <button type="button" class="view-tab on" id="vt-list" aria-pressed="true" onclick="closeStats()">업체 평가</button>
+        <button type="button" class="view-tab" id="vt-stats" aria-pressed="false" onclick="openStats()">월별 통계</button>
+      </div>
       <div style="display:flex;gap:4px;margin-bottom:6px;">
         <button class="btn sm" onclick="exportBackupJson()" title="전체 데이터를 JSON 파일로 백업" style="flex:1;font-size:10px;">💾 백업</button>
         <button class="btn sm" onclick="document.getElementById('restoreFileInp').click()" title="JSON 백업 파일에서 복원" style="flex:1;font-size:10px;">📂 복원</button>
@@ -1037,6 +1106,8 @@ td.mfg-total{display:table-cell;text-align:right;}
 
   <!-- 우측: 상세 패널 -->
   <div class="eval-det-wrap" id="eval-det-wrap">
+
+    <div id="stats-view" style="display:none;"></div>
 
     <div class="eval-empty" id="eval-empty">
       <div class="eval-empty-icon">📋</div>
@@ -2422,6 +2493,7 @@ function renderSortBar() {
   }).join('');
 }
 function renderEvalList() {
+  if (statOpen) renderStats();          // 동기화·복원으로 자료가 바뀌면 통계도 함께 갱신
   const q    = (document.getElementById('eval-search-inp')?.value || '').trim().toLowerCase();
   let   recs = loadRecords();
   if (currentFilter === 'WAIT')      recs = recs.filter(r => r.status === 'CANDIDATE');
@@ -2462,6 +2534,7 @@ function openEvalDet(id) {
   currentId = id;
   const rec = getRecord(id);
   if (!rec) return;
+  hideStatsView();
   // 다른 평가로 이동 시 구간추가 선택 상태 초기화
   addingTourAt = null; tourEtcOpen = false; editingTourIdx = -1;
   // 모바일: 항목 선택 시 리스트 패널 자동 닫기
@@ -2500,6 +2573,7 @@ function openEvalDet(id) {
 }
 
 function closeDet() {
+  hideStatsView();
   currentId = null;
   activeTourStep = -1;
   editingTourIdx = -1;
@@ -6508,6 +6582,244 @@ function exportEvalCSV() {
   downloadBlob(blob, `cosmedb_eval_${new Date().toISOString().slice(0,10)}.csv`);
 }
 
+/* ══ 17b. 월별 통계 ══
+   집계 기준
+   - 방문월 = 방문일. 방문일이 없거나 오늘 이후인 건은 표에서 빼고 아래에 건수만 안내
+   - 평균 점수·평가 결과 = '평가완료' 건만 (체크 중인 점수가 평균을 끌어내리지 않게)
+   - 처음 설치 때 들어 있는 예시 업체는 제외
+   분류를 늘릴 때(수배주체·등록여부·카테고리 등)는 STAT_DIMS 에 한 줄만 추가하면
+   화면·엑셀·PDF 에 함께 반영된다. of(rec) 는 분류값(여러 개면 배열)을 돌려준다. */
+const STAT_STATUS = ['DONE', 'DRAFT', 'CANDIDATE', 'DROP'];
+const STAT_EMPTY = '미입력';
+const STAT_DIMS = {
+  type:    { name: '업체 유형', keys: ['제조', '충전·포장'], of: r => r.type === 'PKG' ? '충전·포장' : '제조' },
+  grade:   { name: '평가 결과', keys: ['우수', '양호', '보통', '재검토', '평가 전'], of: r => r.status === 'DONE' ? gradeInfo(statScore(r)).label : '평가 전' },
+  reason:  { name: '수배사유', of: r => (r.reason || '').trim() || STAT_EMPTY },
+  visitor: { name: '방문자', multi: true, of: r => { const a = [...new Set((r.visitor || '').split(/[,、\/·]/).map(x => x.trim()).filter(Boolean))]; return a.length ? a : STAT_EMPTY; } },
+};
+const STAT_MAX_COLS = 6;                 // 화면·PDF 에서 직접 입력 분류는 많은 순 5개 + 기타 (엑셀은 전체)
+let statOpen = false, statYear = null, statDim = 'type', statMonth = 0, statPanelClosed = false;
+
+function statScore(r) { return calcScores(r).total; }
+function statToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function statRecords() {
+  const orig = new Map(SAMPLE_RECORDS.map(r => [r.id, r.companyName]));
+  const all = loadRecords().filter(r => !(SAMPLE_IDS.has(r.id) && orig.get(r.id) === r.companyName));
+  const today = statToday(), ok = r => /^\d{4}-\d{2}-\d{2}$/.test(r.visitDate || '');
+  return { visits: all.filter(r => ok(r) && r.visitDate <= today), undated: all.filter(r => !ok(r)).length, future: all.filter(r => ok(r) && r.visitDate > today).length };
+}
+function statYears(visits) {
+  const ys = new Set(visits.map(r => +r.visitDate.slice(0, 4))); ys.add(new Date().getFullYear());
+  return [...ys].sort((a, b) => a - b);
+}
+function statAvg(rows) {
+  const d = rows.filter(r => r.status === 'DONE');
+  return d.length ? Math.round(d.reduce((t, r) => t + statScore(r), 0) / d.length * 10) / 10 : null;
+}
+/* 한 해의 월별 표 자료 — 화면·엑셀·PDF 공용 */
+function statTable(year, dimKey, limit) {
+  const D = STAT_DIMS[dimKey], rec = statRecords();
+  const rows = rec.visits.filter(r => +r.visitDate.slice(0, 4) === year).sort((a, b) => a.visitDate < b.visitDate ? -1 : a.visitDate > b.visitDate ? 1 : 0);
+  const vals = new Map(rows.map(r => [r, [].concat(D.of(r))]));
+  let keys = D.keys;
+  if (!keys) {
+    const c = new Map(); vals.forEach(v => v.forEach(k => c.set(k, (c.get(k) || 0) + 1)));
+    const named = [...c.keys()].filter(k => k !== STAT_EMPTY).sort((a, b) => c.get(b) - c.get(a) || a.localeCompare(b, 'ko'));
+    const blank = c.has(STAT_EMPTY) ? [STAT_EMPTY] : [];
+    if (limit && named.length > limit) {
+      const keep = new Set(named.slice(0, limit - 1));
+      vals.forEach((v, r) => vals.set(r, [...new Set(v.map(k => k === STAT_EMPTY || keep.has(k) ? k : '기타'))]));
+      keys = [...keep].filter(k => k !== '기타').concat('기타', blank);
+    } else keys = named.concat(blank);
+  }
+  const sum = list => ({ rows: list, n: list.length, avg: statAvg(list),
+    st: STAT_STATUS.map(s => list.filter(r => (STAT_STATUS.includes(r.status) ? r.status : 'DRAFT') === s).length),
+    dim: keys.map(k => list.filter(r => vals.get(r).includes(k)).length) });
+  return { year, dimKey, dim: D, keys, undated: rec.undated, future: rec.future, total: sum(rows),
+    months: Array.from({ length: 12 }, (_, i) => ({ m: i + 1, ...sum(rows.filter(r => +r.visitDate.slice(5, 7) === i + 1)) })) };
+}
+function statHeadline(t) {
+  if (!t.total.n) return `${t.year}년 방문 기록이 없습니다`;
+  const top = Math.max(...t.months.map(m => m.n)), best = t.months.filter(m => m.n === top);
+  return `${t.year}년 ${t.total.n}곳 방문, ${t.total.st[0]}곳 평가완료` + (best.length === 1 && t.total.n > 1 ? `. ${best[0].m}월이 가장 많았습니다` : '');
+}
+function statNotes(t) {
+  const a = ['평균 점수와 평가 결과는 평가완료 업체만 계산합니다.'];
+  if (t.dim.multi) a.push('함께 방문한 사람은 각각 세므로 합이 방문 수보다 클 수 있습니다.');
+  if (t.undated) a.push(`방문일이 없는 업체 ${t.undated}곳은 표에서 뺐습니다.`);
+  if (t.future) a.push(`방문 예정(오늘 이후) ${t.future}곳은 표에서 뺐습니다.`);
+  return a;
+}
+const statFmt = v => v === null ? '–' : v.toFixed(1);
+
+function openStats() {
+  const firstOpen = !statOpen;
+  if (firstOpen) {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    statOpen = true; statMonth = 0;
+    const ys = statYears(statRecords().visits), withData = [...new Set(statRecords().visits.map(r => +r.visitDate.slice(0, 4)))];
+    if (statYear === null || !ys.includes(statYear)) statYear = withData.length ? Math.max(...withData) : new Date().getFullYear();
+    document.getElementById('eval-empty').style.display = 'none';
+    document.getElementById('eval-det-view').style.display = 'none';
+    document.getElementById('stats-view').style.display = 'block';
+    statTabs(true);
+  }
+  // 세로 화면에서는 표가 잘리지 않게 목록을 접는다
+  const panel = document.getElementById('eval-list-panel');
+  if (window.innerWidth < 1100 && !panel.classList.contains('collapsed')) { toggleSidebar(); statPanelClosed = window.innerWidth > 640; }
+  if (firstOpen) { renderStats('st-anim'); document.getElementById('stats-view').scrollTop = 0; }
+}
+function statTabs(on) {
+  const l = document.getElementById('vt-list'), s = document.getElementById('vt-stats');
+  l.classList.toggle('on', !on); s.classList.toggle('on', on);
+  l.setAttribute('aria-pressed', String(!on)); s.setAttribute('aria-pressed', String(on));
+}
+function hideStatsView() {
+  if (!statOpen) return;
+  statOpen = false;
+  document.getElementById('stats-view').style.display = 'none';
+  statTabs(false);
+  if (statPanelClosed && document.getElementById('eval-list-panel').classList.contains('collapsed')) toggleSidebar();
+  statPanelClosed = false;
+}
+/* 통계를 닫으면 보고 있던 업체(없으면 빈 화면)로 돌아간다 */
+function closeStats() {
+  if (!statOpen) return;
+  hideStatsView();
+  const has = currentId && getRecord(currentId);
+  document.getElementById('eval-det-view').style.display = has ? 'flex' : 'none';
+  document.getElementById('eval-empty').style.display = has ? 'none' : 'flex';
+  if (has) requestAnimationFrame(moveTabSlider);
+}
+function setStatYear(y) { statYear = y; statMonth = 0; renderStats('st-anim'); }
+function setStatDim(k) { statDim = k; renderStats('st-swap'); }
+function setStatMonth(m) { statMonth = statMonth === m ? 0 : m; renderStats('st-open'); }
+
+function renderStats(anim) {
+  const el = document.getElementById('stats-view');
+  if (!el || !statOpen) return;
+  const t = statTable(statYear, statDim, STAT_MAX_COLS), ys = statYears(statRecords().visits), yi = ys.indexOf(statYear);
+  const prev = yi > 0 ? ys[yi - 1] : null, next = yi >= 0 && yi < ys.length - 1 ? ys[yi + 1] : null;
+  const top = Math.max(1, ...t.months.map(m => m.n)), hi = Math.max(1, ...t.months.flatMap(m => m.dim));
+  const heat = v => !v ? '' : hi <= 4 ? 'h' + v : 'h' + Math.max(1, Math.ceil(v / hi * 4));
+  const num = v => v ? v : '<span class="z">·</span>';
+  const cols = 3 + STAT_STATUS.length + t.keys.length;
+  const sx = el.querySelector('.st-box')?.scrollLeft || 0;
+  const body = t.months.map((m, i) => {
+    const on = statMonth === m.m && m.n;
+    const row = `<tr class="${m.n ? 'm' : ''}${on ? ' on' : ''}" style="--i:${i}"${m.n ? ` onclick="setStatMonth(${m.m})"` : ''}>
+      <th scope="row" class="l">${m.n ? `<button type="button" class="st-mbtn" aria-expanded="${!!on}" aria-label="${m.m}월 방문 업체 보기">${m.m}월 ${on ? '▴' : '▾'}</button>` : `<span class="z">${m.m}월</span>`}</th>
+      <td class="l"><div class="st-n"><b>${num(m.n)}</b>${m.n ? `<div class="st-bar" style="width:${m.n / top * 110}px">${STAT_STATUS.map((s, j) => m.st[j] ? `<i class="st-${s}" style="flex:${m.st[j]} 1 0"></i>` : '').join('')}</div>` : ''}</div></td>
+      ${m.st.map(v => `<td>${num(v)}</td>`).join('')}
+      <td class="av"><b>${m.n ? statFmt(m.avg) : num(0)}</b></td>
+      ${m.dim.map(v => `<td class="dm">${v ? `<span class="st-heat ${heat(v)}">${v}</span>` : num(0)}</td>`).join('')}</tr>`;
+    if (!on) return row;
+    return row + `<tr class="sub"><td colspan="${cols}">${m.rows.map((r, j) => `<button type="button" class="st-vis" style="--i:${j}" onclick="openEvalDet('${escHtml(r.id)}')">
+      <span>${m.m}.${+r.visitDate.slice(8)}</span><b>${escHtml(r.companyName || '(업체명 없음)')}</b><span>${STAT_DIMS.type.of(r)}</span><span>${STATUS_MAP[r.status]?.label || r.status}</span><span class="p">${r.status === 'DONE' ? statScore(r) : '–'}</span></button>`).join('')}</td></tr>`;
+  }).join('');
+  el.className = anim || '';
+  el.innerHTML = `
+    <div class="st-top">
+      <div class="st-year"><button type="button" aria-label="이전 해" ${prev ? `onclick="setStatYear(${prev})"` : 'disabled'}>‹</button><span>${statYear}년</span><button type="button" aria-label="다음 해" ${next ? `onclick="setStatYear(${next})"` : 'disabled'}>›</button></div>
+      <div class="st-out"><button type="button" class="btn" onclick="exportStatsExcel()" ${t.total.n ? '' : 'disabled'}>엑셀로 추출</button><button type="button" class="btn" onclick="printStats()" ${t.total.n ? '' : 'disabled'}>PDF·인쇄</button><button type="button" class="btn" onclick="closeStats()">닫기</button></div>
+    </div>
+    <h2 class="st-h">${statHeadline(t)}</h2>
+    ${t.total.n ? `<div class="st-dims" role="group" aria-label="분류 기준">${Object.keys(STAT_DIMS).map(k => `<button type="button" class="${k === statDim ? 'on' : ''}" aria-pressed="${k === statDim}" onclick="setStatDim('${k}')">${STAT_DIMS[k].name}</button>`).join('')}</div>
+    <div class="st-box"><table class="st-tb"><thead><tr><th scope="col" class="l">월</th><th scope="col" class="l">방문</th>${STAT_STATUS.map(s => `<th scope="col">${STATUS_MAP[s].label}</th>`).join('')}<th scope="col" class="av">평균 점수</th>${t.keys.map(k => `<th scope="col" class="dm">${escHtml(k)}</th>`).join('')}</tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr><th scope="row" class="l">합계</th><td class="l">${t.total.n}곳</td>${t.total.st.map(v => `<td>${v}</td>`).join('')}<td class="av">${statFmt(t.total.avg)}</td>${t.total.dim.map(v => `<td class="dm">${v}</td>`).join('')}</tr></tfoot></table></div>
+    <div class="st-key">${STAT_STATUS.map(s => `<span><i class="st-${s}"></i>${STATUS_MAP[s].label}</span>`).join('')}<span>칸 색이 진할수록 업체가 많습니다. 월을 누르면 방문 업체가 나옵니다.</span></div>` : '<div class="st-none">업체 기본정보에 방문일을 넣으면 여기에 집계됩니다.</div>'}
+    <div class="st-note">${statNotes(t).join('<br>')}</div>`;
+  const box = el.querySelector('.st-box'); if (box) box.scrollLeft = sx;
+}
+
+/* 엑셀 추출 — 월별 통계 / 직접 입력 분류별 / 방문 업체 목록 */
+function exportStatsExcel() {
+  toast('엑셀 파일을 만드는 중입니다…');
+  loadXlsxLib().then(buildStatsExcel).then(({ blob, fileName }) => downloadBlob(blob, fileName))
+    .catch(e => { console.error(e); toast('엑셀 추출 실패: ' + e.message, 'err'); });
+}
+async function buildStatsExcel() {
+  const year = statYear, wb = new ExcelJS.Workbook();
+  const line = { style: 'thin', color: { argb: 'FFBFC8D6' } }, fill = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: c } });
+  const font = { name: '맑은 고딕', size: 11 };
+  const sheet = (name, dims) => {
+    const ts = dims.map(d => statTable(year, d)), t0 = ts[0], ws = wb.addWorksheet(name);
+    const heads = ['월', '방문', ...STAT_STATUS.map(s => STATUS_MAP[s].label), ...ts.flatMap(t => t.keys), '평균 점수'], n = heads.length;
+    ws.getCell('A1').value = `${year}년 월별 방문 통계` + (dims.length === 1 ? ` (${ts[0].dim.name})` : ''); ws.getCell('A1').font = { ...font, size: 16, bold: true };
+    ws.getCell('A2').value = `${statHeadline(t0)} / 추출일 ${statToday()}`; ws.getCell('A2').font = font;
+    let c = 3; const group = (label, len) => { ws.getCell(4, c).value = label; if (len > 1) ws.mergeCells(4, c, 4, c + len - 1); c += len; };
+    group('평가 상태', STAT_STATUS.length); ts.forEach(t => group(t.dim.name, t.keys.length));
+    ws.getRow(5).values = heads;
+    t0.months.forEach((m, i) => { ws.getRow(6 + i).values = [`${m.m}월`, m.n, ...m.st, ...ts.flatMap(t => t.months[i].dim), m.avg]; });
+    const tot = ['합계', t0.total.n, ...t0.total.st, ...ts.flatMap(t => t.total.dim)];
+    tot.forEach((v, i) => { const L = ws.getColumn(i + 1).letter; ws.getCell(18, i + 1).value = i ? { formula: `SUM(${L}6:${L}17)`, result: v } : v; });
+    ws.getCell(18, n).value = t0.total.avg;
+    for (let r = 4; r <= 18; r++) { ws.getRow(r).height = 22; for (let k = 1; k <= n; k++) {
+      const x = ws.getCell(r, k), head = r <= 5;
+      x.font = { ...font, bold: head || r === 18 || k === 1, color: { argb: head ? 'FFFFFFFF' : 'FF1F2A44' } };
+      x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: head };
+      x.border = { top: line, bottom: line, left: line, right: line };
+      if (head) x.fill = fill('FF34467A'); else if (r === 18) x.fill = fill('FFE7ECF3');
+      if (k === n && !head) x.numFmt = '0.0'; else if (k > 1 && !head) x.numFmt = '0;-0;"-"';
+    } }
+    if (n > 13 || !dims.every(d => STAT_DIMS[d].keys)) ws.getRow(5).height = 48;
+    ws.getColumn(1).width = 9; for (let k = 2; k <= n; k++) ws.getColumn(k).width = Math.min(18, Math.max(10, String(heads[k - 1]).length * 1.9 + 2));
+    [...new Set(ts.flatMap(statNotes))].forEach((x, i) => { ws.getCell(20 + i, 1).value = '※ ' + x; ws.getCell(20 + i, 1).font = { ...font, size: 10, color: { argb: 'FF566079' } }; });
+    ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }];
+    ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 };
+    return t0;
+  };
+  const fixed = Object.keys(STAT_DIMS).filter(k => STAT_DIMS[k].keys), free = Object.keys(STAT_DIMS).filter(k => !STAT_DIMS[k].keys);
+  const t = sheet('월별 통계', fixed);
+  free.forEach(k => sheet(STAT_DIMS[k].name + '별', [k]));
+
+  const ws = wb.addWorksheet('방문 업체 목록');
+  ws.columns = [['방문일', 13], ['업체명', 28], ['업체 유형', 12], ['상태', 11], ['총점', 9], ['평가 결과', 11], ['수배사유', 28], ['방문자', 16], ['참관자', 22]].map(([header, width]) => ({ header, width }));
+  t.total.rows.forEach(r => { const d = r.status === 'DONE', [y, m, day] = r.visitDate.split('-').map(Number);
+    ws.addRow([new Date(Date.UTC(y, m - 1, day)), r.companyName || '', STAT_DIMS.type.of(r), STATUS_MAP[r.status]?.label || r.status, d ? statScore(r) : null, STAT_DIMS.grade.of(r), r.reason || '', r.visitor || '', r.observers || '']); });
+  ws.eachRow((row, i) => { row.height = 21; for (let k = 1; k <= 9; k++) { const x = row.getCell(k);
+    x.font = { ...font, bold: i === 1, color: { argb: i === 1 ? 'FFFFFFFF' : 'FF1F2A44' } }; if (i === 1) x.fill = fill('FF34467A');
+    x.border = { top: line, bottom: line, left: line, right: line }; x.alignment = { vertical: 'middle', horizontal: [2, 7, 9].includes(k) && i > 1 ? 'left' : 'center' }; if (k === 1 && i > 1) x.numFmt = 'yyyy-mm-dd'; } });
+  ws.autoFilter = { from: 'A1', to: 'I' + (t.total.rows.length + 1) };
+  ws.views = [{ state: 'frozen', ySplit: 1, showGridLines: false }];
+  ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
+  const buf = await wb.xlsx.writeBuffer();
+  return { blob: new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), fileName: `월별방문통계_${year}년_${statToday()}.xlsx` };
+}
+
+/* PDF·인쇄 — 지금 고른 분류의 표 1쪽 + 방문 업체 목록 */
+function printStats() {
+  const pw = _printPrepareWindow(); if (!pw) return;
+  _printHtml(buildStatsHtml(), pw);
+}
+function buildStatsHtml() {
+  const t = statTable(statYear, statDim, STAT_MAX_COLS), top = Math.max(1, ...t.months.map(m => m.n)), e = escHtml;
+  const C = { DONE: '#34467a', DRAFT: '#8fa5d1', CANDIDATE: '#c9d1df', DROP: '#d9661f' }, z = v => v || '<span class="z">·</span>';
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>월별방문통계_${t.year}년</title><style>
+  @page{size:A4 landscape;margin:11mm;}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  body{font-family:'Malgun Gothic','맑은 고딕','Noto Sans KR',sans-serif;color:#1f2a44;margin:0 auto;max-width:275mm;font-size:12px;}
+  h1{font-size:21px;margin:0 0 3px;}h2{font-size:17px;margin:0 0 10px;}.d{color:#566079;margin:0 0 10px;font-size:12px;}
+  table{width:100%;border-collapse:collapse;}th,td{border-bottom:1px solid #d3dae5;padding:5.5px 7px;text-align:right;}
+  thead th{color:#566079;border-bottom:1px solid #1f2a44;word-break:keep-all;}.l{text-align:left;}.dm{background:#edf1f8;text-align:center;}.z{color:#8a94a8;}
+  tfoot td,tfoot th{font-weight:700;font-size:14px;border-top:1px solid #1f2a44;border-bottom:0;}
+  .b{display:inline-flex;gap:2px;height:11px;vertical-align:-1px;margin-left:8px;}.b i{display:block;}
+  .k{margin-top:9px;color:#566079;line-height:1.6;font-size:11px;}.k i{display:inline-block;width:10px;height:10px;margin:0 4px 0 0;}.k span{margin-right:14px;}
+  .pg{break-before:page;}tr{break-inside:avoid;}thead{display:table-header-group;}
+  .np{text-align:center;padding:14px;}.np button{padding:12px 24px;background:#34467a;color:#fff;border:0;border-radius:6px;font:600 15px sans-serif;cursor:pointer;}
+  @media screen{body{padding:0 16px 40px;}.pg{margin-top:36px;}}@media print{.np{display:none;}}</style></head><body>
+  <div class="np"><button onclick="window.print()">PDF 저장 (인쇄)</button></div>
+  <h1>${statHeadline(t)}</h1><p class="d">분류 기준: ${t.dim.name} / 추출일 ${statToday()}</p>
+  <table><thead><tr><th class="l">월</th><th class="l" style="width:22%">방문</th>${STAT_STATUS.map(s => `<th>${STATUS_MAP[s].label}</th>`).join('')}${t.keys.map(k => `<th class="dm">${e(k)}</th>`).join('')}<th>평균 점수</th></tr></thead><tbody>
+  ${t.months.map(m => `<tr><th class="l">${m.m}월</th><td class="l"><b>${z(m.n)}</b>${m.n ? `<span class="b" style="width:${m.n / top * 120}px">${STAT_STATUS.map((s, j) => m.st[j] ? `<i style="flex:${m.st[j]} 1 0;background:${C[s]}"></i>` : '').join('')}</span>` : ''}</td>${m.st.map(v => `<td>${z(v)}</td>`).join('')}${m.dim.map(v => `<td class="dm">${z(v)}</td>`).join('')}<td>${m.n ? statFmt(m.avg) : z(0)}</td></tr>`).join('')}
+  </tbody><tfoot><tr><th class="l">합계</th><td class="l">${t.total.n}곳</td>${t.total.st.map(v => `<td>${v}</td>`).join('')}${t.total.dim.map(v => `<td class="dm">${v}</td>`).join('')}<td>${statFmt(t.total.avg)}</td></tr></tfoot></table>
+  <div class="k">${STAT_STATUS.map(s => `<span><i style="background:${C[s]}"></i>${STATUS_MAP[s].label}</span>`).join('')}<br>${statNotes(t).join('<br>')}</div>
+  <h2 class="pg">${t.year}년 방문 업체 목록</h2>
+  <table><thead><tr><th class="l">방문일</th><th class="l">업체명</th><th class="l">업체 유형</th><th class="l">상태</th><th>총점</th><th class="l">평가 결과</th><th class="l">수배사유</th><th class="l">방문자</th></tr></thead><tbody>
+  ${t.total.rows.map(r => `<tr><td class="l">${r.visitDate}</td><td class="l"><b>${e(r.companyName || '')}</b></td><td class="l">${STAT_DIMS.type.of(r)}</td><td class="l">${STATUS_MAP[r.status]?.label || e(r.status)}</td><td>${r.status === 'DONE' ? statScore(r) : '–'}</td><td class="l">${STAT_DIMS.grade.of(r)}</td><td class="l">${e(r.reason || '')}</td><td class="l">${e(r.visitor || '')}</td></tr>`).join('')}
+  </tbody></table></body></html>`;
+}
+
 /* ══ 18. 식약처 / 토스트 ══ */
 function showMfdsInfo() { toast('식약처 정보 보강 기능은 MOD02 연동 시 활성화됩니다.'); }
 
@@ -6597,7 +6909,7 @@ function _initMobileLayout() {
 
 /* ══ 20. 초기화 ══ */
 /* 배포 버전 — 태블릿마다 같은 버전이 깔려 있는지 확인용 */
-const APP_VERSION = '2026.12.27d';
+const APP_VERSION = '2026.12.27e';
 
 /* ══ 21b. 저장소 영구보존 · 사용량 표시 ══
    브라우저는 공간이 부족하거나 오래 방문이 없으면 저장 데이터를 임의로 지웁니다.
