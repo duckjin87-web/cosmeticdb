@@ -1,5 +1,9 @@
 # Cloudflare 공유 저장 배포 가이드
 
+> **2026-12 업데이트**: 새 대시보드의 *Create app* 은 Workers 방식으로 열립니다. 저장소에 `wrangler.jsonc`·`worker.js` 가 있어 그대로 배포됩니다.
+> Deploy command 는 `npx wrangler deploy` 그대로, Build command 는 비워 두고, *Enable Preview builds* 는 끕니다.
+> DB·사진 저장소 연결(4단계)은 대시보드 대신 `wrangler.jsonc` 에 DB 이름과 ID를 적는 방식으로 합니다.
+
 이 가이드를 따라 하면 평가 앱이 **새 주소(`○○.pages.dev`)** 에서도 열립니다.
 새 주소에서는 평가가 태블릿에 먼저 저장된 뒤 서버로 올라가서, 태블릿 2대와 PC가 같은 데이터를 봅니다.
 

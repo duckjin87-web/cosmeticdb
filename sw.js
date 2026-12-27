@@ -5,13 +5,11 @@
    - 외부 CDN(pptxgenjs): 캐시 우선 (한 번 받아두면 오프라인에서도 PPT 생성)
    평가 데이터는 IndexedDB에 있으므로 이 캐시와 무관하게 보존됩니다. */
 
-const VERSION    = 'v17';
+const VERSION    = 'v18';
 const APP_CACHE  = `cosmedb-app-${VERSION}`;
 const CDN_CACHE  = `cosmedb-cdn-${VERSION}`;
 
 const PRECACHE = [
-  './',
-  './index.html',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -23,6 +21,14 @@ const PRECACHE = [
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(APP_CACHE);
+    // 앱 화면은 '/' 로 받아 저장 (호스팅에 따라 /index.html 이 '/' 로 넘겨지므로 리디렉트 응답을 저장하지 않게)
+    try {
+      const home = await fetch('./', { cache: 'reload' });
+      if (home.ok && home.type === 'basic' && !home.redirected) {
+        await cache.put('./', home.clone());
+        await cache.put('./index.html', home);
+      }
+    } catch (e) {}
     // 일부 파일이 실패해도 설치는 계속 진행
     await Promise.all(PRECACHE.map(u => cache.add(u).catch(() => {})));
     await self.skipWaiting();
