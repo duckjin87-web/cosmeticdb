@@ -1012,7 +1012,7 @@ td.mfg-total{display:table-cell;text-align:right;}
           style="display:none;flex:1;font-size:10px;border-color:var(--cyn);color:var(--cyn);">📲 앱설치</button>
       </div>
       <div id="storage-info" style="display:none;font-size:10px;margin-bottom:7px;line-height:1.4;"></div>
-      <div id="sync-bar" class="sync-bar" style="display:none" onclick="openSyncPanel()" role="button" tabindex="0" title="공유 저장 상태 · 휴지통">
+      <div id="sync-bar" class="sync-bar" style="display:none" onclick="(SYNC.state === 'login' && SYNC.auth === 'password') ? openLoginDialog() : openSyncPanel()" role="button" tabindex="0" title="공유 저장 상태 · 휴지통">
         <span class="sync-txt"></span><span class="sync-more">상세 ›</span></div>
       <div class="eval-filter-tabs">
         <span class="eval-ftab on" data-f="ALL" onclick="setFilter(this,'ALL')">전체</span>
@@ -1778,7 +1778,7 @@ const SYNC_PUSH_WAIT = 4000;     // 마지막 수정 후 이 시간 뒤에 전�
 const SYNC_PULL_EVERY = 60000;   // 화면이 켜져 있는 동안 받아오기 주기
 const SAMPLE_IDS = new Set(SAMPLE_RECORDS.map(r => r.id));
 const SYNC = {
-  on: false, email: '', state: 'off',      // off | ok | busy | wait | offline | login | error
+  on: false, email: '', state: 'off', auth: '', timersOn: false,      // off | ok | busy | wait | offline | login | error
   meta: { lastPull: 0, known: {}, dirty: [], deleted: [], photos: {} },
   pushTimer: null, pullTimer: null, running: false, again: false,
   hashCache: new Map(), photoCache: new Map(), lastError: '', lastOkAt: 0,
@@ -1819,7 +1819,11 @@ async function syncFetch(path, opts = {}) {
     const err = new Error('오프라인'); err.kind = 'offline'; throw err;
   }
   if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
-    const err = new Error('로그인 필요'); err.kind = 'login'; throw err;
+    let info = {};
+    try { if ((res.headers.get('Content-Type') || '').includes('application/json')) info = await res.json(); } catch (_) {}
+    const err = new Error(info.error || '로그인 필요'); err.kind = 'login'; err.auth = info.auth || 'access';
+    if (info.auth) SYNC.auth = info.auth;
+    throw err;
   }
   const isJson = (res.headers.get('Content-Type') || '').includes('application/json');
   if (!isJson && !res.ok) { const err = new Error('서버 응답 ' + res.status); err.kind = 'error'; throw err; }
@@ -1995,7 +1999,7 @@ function syncStatusText() {
   switch (SYNC.state) {
     case 'busy':    return ['☁️ 동기화 중…', 'busy'];
     case 'offline': return [`☁️ 오프라인${n ? ` · 대기 ${n}건` : ''}`, 'warn'];
-    case 'login':   return [`🔑 다시 로그인 필요${n ? ` · 대기 ${n}건` : ''}`, 'err'];
+    case 'login':   return [`🔑 로그인 필요 (눌러서 로그인)${n ? ` · 대기 ${n}건` : ''}`, 'err'];
     case 'error':   return [`⚠️ 동기화 오류${n ? ` · 대기 ${n}건` : ''}`, 'err'];
     default:        return n ? [`☁️ 대기 ${n}건`, 'warn'] : ['☁️ 서버 반영 완료', 'ok'];
   }
@@ -2020,6 +2024,13 @@ async function initSync() {
     // 로그인 만료 상태로 시작했는데 이전에 동기화를 쓰던 기기라면 표시는 켜 둔다
     // 또는 서버(API)는 있는데 설정이 덜 된 경우(503)에도 오류를 보여 준다
     let prev = null; try { prev = await idbGet(SYNC_META_KEY); } catch (_) {}
+    if (e.kind === 'login' && e.auth === 'password') {     // 팀 비밀번호 방식: 처음이거나 로그인 만료
+      if (prev) SYNC.meta = Object.assign(SYNC.meta, prev);
+      SYNC.on = true; SYNC.email = (prev && prev.email) || ''; SYNC.state = 'login'; SYNC.lastError = '';
+      syncRender(); syncStartTimers();
+      openLoginDialog();
+      return;
+    }
     if ((prev && prev.email) || e.kind === 'setup') {
       if (prev) SYNC.meta = Object.assign(SYNC.meta, prev);
       SYNC.on = true; SYNC.email = (prev && prev.email) || '';
@@ -2029,7 +2040,11 @@ async function initSync() {
     }
     return;
   }
+  await syncStart(me);
+}
+async function syncStart(me) {
   if (!me || !me.email) return;
+  SYNC.auth = me.auth || SYNC.auth;
   try { const prev = await idbGet(SYNC_META_KEY); if (prev) SYNC.meta = Object.assign(SYNC.meta, prev); } catch (e) {}
   const firstTime = !SYNC.meta.email;
   SYNC.meta.email = me.email;
@@ -2045,13 +2060,72 @@ async function initSync() {
 }
 function syncStartTimers() {
   clearInterval(SYNC.pullTimer);
+  if (SYNC.timersOn) { SYNC.pullTimer = setInterval(() => { if (document.visibilityState === 'visible') syncRun(); }, SYNC_PULL_EVERY); return; }
+  SYNC.timersOn = true;
   SYNC.pullTimer = setInterval(() => { if (document.visibilityState === 'visible') syncRun(); }, SYNC_PULL_EVERY);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncRun(); });
   window.addEventListener('online', () => syncRun());
 }
 function syncLoginAgain() {
+  if (SYNC.auth === 'password') { openLoginDialog(); return; }
   toast('로그인 화면으로 이동합니다. 기기에 저장된 평가는 그대로 남아 있습니다.');
   setTimeout(() => location.reload(), 600);
+}
+
+/* 팀 비밀번호 로그인 */
+const DEVICE_NAME_KEY = 'cosmedb_device_name';
+function openLoginDialog() {
+  document.getElementById('syncOverlay')?.remove();
+  let dev = ''; try { dev = localStorage.getItem(DEVICE_NAME_KEY) || ''; } catch (e) {}
+  const ov = document.createElement('div');
+  ov.id = 'syncOverlay'; ov.className = 'mail-overlay';
+  ov.innerHTML = `
+    <div class="mail-panel" role="dialog" aria-label="공유 저장 로그인" style="width:min(520px,100%)">
+      <div class="mail-head"><div class="mail-title">🔑 공유 저장 로그인</div>
+        <button class="btn" onclick="document.getElementById('syncOverlay').remove()">나중에</button></div>
+      <form class="mail-body" onsubmit="event.preventDefault(); doTeamLogin();">
+        <div class="mail-help" style="margin:0">팀 비밀번호를 입력하면 이 기기에서 30일 동안 로그인이 유지됩니다.
+          로그인하지 않아도 평가 작성·저장은 이 기기에서 그대로 됩니다.</div>
+        <div class="mail-row"><span class="mail-k">팀 비밀번호</span>
+          <input id="loginPw" class="form-input" type="password" autocomplete="current-password" required></div>
+        <div class="mail-row"><span class="mail-k">기기 이름</span>
+          <input id="loginDev" class="form-input" maxlength="30" placeholder="예: 태블릿1, 사무실 PC" value="${escHtml(dev)}"></div>
+        <div class="mail-help" style="margin:0">기기 이름은 "누가 수정했는지"에 표시됩니다.</div>
+        <div id="loginMsg" class="mail-help" style="margin:0;color:var(--red)"></div>
+        <div><button class="btn acc" id="loginBtn" type="submit">로그인</button></div>
+      </form>
+    </div>`;
+  document.body.appendChild(ov);
+  setTimeout(() => document.getElementById('loginPw')?.focus(), 50);
+}
+async function doTeamLogin() {
+  const pw = document.getElementById('loginPw').value;
+  const dev = document.getElementById('loginDev').value.trim() || '태블릿';
+  const msg = document.getElementById('loginMsg'), btn = document.getElementById('loginBtn');
+  if (!pw) { msg.textContent = '팀 비밀번호를 입력하세요.'; return; }
+  btn.disabled = true; msg.textContent = '';
+  try {
+    const res = await fetch('/api/login', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw, device: dev }) });
+    let data = {}; try { data = await res.json(); } catch (_) {}
+    if (!res.ok) { msg.textContent = data.error || ('로그인 실패 (' + res.status + ')'); btn.disabled = false; return; }
+    try { localStorage.setItem(DEVICE_NAME_KEY, dev); } catch (e) {}
+    document.getElementById('syncOverlay')?.remove();
+    toast(`로그인했습니다 — ${data.email}`, 'ok');
+    SYNC.meta.email = '';            // 기기 이름이 바뀌었을 수 있으니 다시 확인
+    const me = await syncFetch('me');
+    await syncStart(me);
+  } catch (e) {
+    msg.textContent = e.kind === 'offline' ? '인터넷에 연결된 뒤 다시 시도하세요.' : ('로그인 실패: ' + e.message);
+    btn.disabled = false;
+  }
+}
+async function doTeamLogout() {
+  if (!confirm('이 기기를 로그아웃할까요? 기기에 저장된 평가는 그대로 남고, 다시 로그인하면 이어서 동기화됩니다.')) return;
+  try { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e) {}
+  SYNC.state = 'login'; syncRender();
+  document.getElementById('syncOverlay')?.remove();
+  toast('로그아웃했습니다.');
 }
 
 /* 동기화 패널 (상태 · 휴지통) */
@@ -2063,7 +2137,7 @@ function fmtDT(ms) {
 function syncPanelStateHtml() {
   const [txt] = syncStatusText();
   return `
-    <div class="mail-row"><span class="mail-k">로그인</span><span class="mail-from">${escHtml(SYNC.email || '-')}</span></div>
+    <div class="mail-row"><span class="mail-k">${SYNC.auth === 'password' ? '기기' : '로그인'}</span><span class="mail-from">${escHtml(SYNC.email || '-')}</span></div>
     <div class="mail-row"><span class="mail-k">상태</span><span>${escHtml(txt)}</span></div>
     <div class="mail-row"><span class="mail-k">마지막 반영</span><span>${fmtDT(SYNC.lastOkAt)}</span></div>
     ${SYNC.lastError && SYNC.state !== 'ok' ? `<div class="mail-help" style="color:var(--red)">${escHtml(SYNC.lastError)}</div>` : ''}`;
@@ -2084,6 +2158,7 @@ function openSyncPanel(showMigrate) {
             ? `<button class="btn acc" onclick="syncLoginAgain()">🔑 다시 로그인</button>`
             : `<button class="btn acc" onclick="syncRun()">🔄 지금 동기화</button>`}
           <button class="btn" onclick="loadSyncTrash()">🗑️ 휴지통 보기</button>
+          ${SYNC.auth === 'password' && SYNC.state !== 'login' ? `<button class="btn" onclick="doTeamLogout()">로그아웃</button>` : ''}
         </div>
         <div class="mail-conf"${showMigrate ? ' open' : ''}>
           <div style="font-size:14px;font-weight:700;color:var(--txt2);margin-bottom:6px;">기존 주소의 평가 옮기기</div>
@@ -6460,7 +6535,7 @@ function _initMobileLayout() {
 
 /* ══ 20. 초기화 ══ */
 /* 배포 버전 — 태블릿마다 같은 버전이 깔려 있는지 확인용 */
-const APP_VERSION = '2026.12.27';
+const APP_VERSION = '2026.12.27b';
 
 /* ══ 21b. 저장소 영구보존 · 사용량 표시 ══
    브라우저는 공간이 부족하거나 오래 방문이 없으면 저장 데이터를 임의로 지웁니다.

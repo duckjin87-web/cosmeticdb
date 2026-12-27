@@ -3,13 +3,16 @@
    바인딩 (Pages 프로젝트 → 설정 → 바인딩)
    - DB      : D1 데이터베이스 (schema.sql 적용)
    - PHOTOS  : R2 버킷 (사진 파일) — 선택. 없으면 사진을 D1의 photo_blobs 표에 저장
-   환경 변수 (Pages 프로젝트 → 설정 → 변수)
-   - ACCESS_TEAM_DOMAIN : 예) myteam.cloudflareaccess.com
-   - ACCESS_AUD         : Access 애플리케이션의 AUD 태그
+   환경 변수 (Worker → Settings → Variables and Secrets)
+   - TEAM_PASSWORD      : 팀 비밀번호 (반드시 Secret 형식으로). 바꾸면 모든 기기가 다시 로그인
+   - ACCESS_TEAM_DOMAIN : (선택) Cloudflare Access를 쓸 때. 예) myteam.cloudflareaccess.com
+   - ACCESS_AUD         : (선택) Access 애플리케이션의 AUD 태그
    - DEV_NO_AUTH=1      : 로컬 시험 전용. 실제 배포에는 절대 넣지 마세요.
 
-   인증: Cloudflare Access가 앞단에서 로그인을 처리하고, 여기서는 Access가 붙여 준
-   Cf-Access-Jwt-Assertion 토큰의 서명·대상·만료를 다시 확인합니다.
+   인증
+   - Access 값이 있으면: Access가 붙여 준 Cf-Access-Jwt-Assertion 토큰의 서명·대상·만료를 확인
+   - 없으면 팀 비밀번호: /api/login 으로 비밀번호를 확인하고, 서명한 쿠키(30일)를 발급
+     같은 IP에서 15분에 10번 틀리면 잠시 막음
    설정이 빠져 있으면 모든 요청을 거부합니다(안전 쪽으로 실패). */
 
 const TRASH_DAYS      = 30;
@@ -47,11 +50,93 @@ async function accessKeys(team, force) {
   return _certs;
 }
 
-async function verifyAccess(request, env) {
+/* ── 팀 비밀번호 로그인 ── */
+const SESSION_DAYS  = 30;
+const COOKIE        = 'cosmedb_s';
+const FAIL_LIMIT    = 10;
+const FAIL_WINDOW   = 15 * 60 * 1000;
+const enc = new TextEncoder();
+const b64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function hmac(secret, text) {
+  const key = await crypto.subtle.importKey('raw', enc.encode('cosmedb-session:' + secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(text)));
+}
+function sameBytes(a, b) {
+  if (a.length !== b.length) return false;
+  let x = 0;
+  for (let i = 0; i < a.length; i++) x |= a[i] ^ b[i];
+  return x === 0;
+}
+function cleanDevice(s) {
+  return String(s || '').replace(/[\u0000-\u001f<>"'&]/g, '').trim().slice(0, 30) || '이름 없는 기기';
+}
+function readCookie(request, name) {
+  const all = request.headers.get('Cookie') || '';
+  for (const part of all.split(/;\s*/)) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i) === name) return part.slice(i + 1);
+  }
+  return '';
+}
+async function verifySession(request, env) {
+  const tok = readCookie(request, COOKIE);
+  const [body, sig] = tok.split('.');
+  if (!body || !sig) return null;
+  try {
+    const want = await hmac(env.TEAM_PASSWORD, body);
+    if (!sameBytes(want, b64urlBytes(sig))) return null;
+    const p = b64urlJson(body);
+    if (!p.exp || p.exp < Date.now()) return null;
+    return { email: cleanDevice(p.d) };
+  } catch (e) { return null; }
+}
+function sessionCookie(value, maxAge) {
+  return `${COOKIE}=${value}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+}
+
+async function login(request, env) {
+  if (!env.TEAM_PASSWORD) return fail(503, '서버 설정이 끝나지 않았습니다 (TEAM_PASSWORD)');
+  if (!env.DB) return fail(503, '서버 설정이 끝나지 않았습니다 (DB 바인딩)');
+  const ip = request.headers.get('CF-Connecting-IP') || 'local';
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT PRIMARY KEY, fails INTEGER NOT NULL, first_ts INTEGER NOT NULL)').run();
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT fails, first_ts FROM login_attempts WHERE ip = ?').bind(ip).first();
+  if (row && now - row.first_ts < FAIL_WINDOW && row.fails >= FAIL_LIMIT) {
+    const min = Math.ceil((FAIL_WINDOW - (now - row.first_ts)) / 60000);
+    return json({ error: `비밀번호를 여러 번 틀렸습니다. ${min}분 뒤에 다시 시도하세요.`, auth: 'password' }, 429);
+  }
+  let body = {};
+  try { body = await request.json(); } catch (e) {}
+  const given = String(body.password || '');
+  // 길이 차이로 정답을 짐작하지 못하게 둘 다 HMAC 값으로 바꿔 비교
+  const ok = given.length > 0 && sameBytes(await hmac(env.TEAM_PASSWORD, 'pw:' + given), await hmac(env.TEAM_PASSWORD, 'pw:' + env.TEAM_PASSWORD));
+  if (!ok) {
+    if (row && now - row.first_ts < FAIL_WINDOW) await env.DB.prepare('UPDATE login_attempts SET fails = fails + 1 WHERE ip = ?').bind(ip).run();
+    else await env.DB.prepare('INSERT OR REPLACE INTO login_attempts (ip, fails, first_ts) VALUES (?, 1, ?)').bind(ip, now).run();
+    return json({ error: '비밀번호가 맞지 않습니다.', auth: 'password' }, 401);
+  }
+  if (row) await env.DB.prepare('DELETE FROM login_attempts WHERE ip = ?').bind(ip).run();
+  const device = cleanDevice(body.device);
+  const payload = b64url(enc.encode(JSON.stringify({ d: device, exp: now + SESSION_DAYS * 86400_000 })));
+  const sig = b64url(await hmac(env.TEAM_PASSWORD, payload));
+  const res = json({ ok: true, email: device, auth: 'password' });
+  res.headers.append('Set-Cookie', sessionCookie(payload + '.' + sig, SESSION_DAYS * 86400));
+  return res;
+}
+
+function useAccess(env) { return !!(env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD); }
+
+async function authenticate(request, env) {
   if (env.DEV_NO_AUTH === '1') return { email: 'dev@local' };
+  if (useAccess(env)) return verifyAccess(request, env);
+  if (env.TEAM_PASSWORD) return verifySession(request, env);
+  return { misconfigured: true };
+}
+
+async function verifyAccess(request, env) {
   const team = (env.ACCESS_TEAM_DOMAIN || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
   const aud  = env.ACCESS_AUD || '';
-  if (!team || !aud) return { misconfigured: true };
   const token = request.headers.get('Cf-Access-Jwt-Assertion');
   if (!token) return null;
   const parts = token.split('.');
@@ -247,20 +332,30 @@ export async function onRequest(context) {
   const seg  = Array.isArray(params.path) ? params.path : (params.path ? [params.path] : []);
   const m    = request.method;
 
-  const user = await verifyAccess(request, env);
-  if (user && user.misconfigured) return fail(503, '서버 설정이 끝나지 않았습니다 (ACCESS_TEAM_DOMAIN / ACCESS_AUD)');
-  if (!user) return fail(401, '로그인이 필요합니다');
-  if (!env.DB) return fail(503, '서버 설정이 끝나지 않았습니다 (DB 바인딩)');
+  const auth = useAccess(env) ? 'access' : 'password';
 
   // 다른 사이트에서 로그인 쿠키를 이용해 쓰기 요청을 보내지 못하게 막는다
   if (m !== 'GET' && m !== 'HEAD') {
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return fail(403, '허용되지 않은 출처');
   }
+  if (seg[0] === 'login' && m === 'POST' && auth === 'password') {
+    try { return await login(request, env); } catch (e) { return fail(500, '서버 오류: ' + (e && e.message ? e.message : e)); }
+  }
+  if (seg[0] === 'logout' && m === 'POST') {
+    const res = json({ ok: true });
+    res.headers.append('Set-Cookie', sessionCookie('', 0));
+    return res;
+  }
+
+  const user = await authenticate(request, env);
+  if (user && user.misconfigured) return fail(503, '서버 설정이 끝나지 않았습니다 (TEAM_PASSWORD)');
+  if (!user) return json({ error: '로그인이 필요합니다', auth }, 401);
+  if (!env.DB) return fail(503, '서버 설정이 끝나지 않았습니다 (DB 바인딩)');
 
   try {
     const [a, b, c] = seg;
-    if (a === 'me' && m === 'GET') return json({ email: user.email, trashDays: TRASH_DAYS });
+    if (a === 'me' && m === 'GET') return json({ email: user.email, auth, trashDays: TRASH_DAYS });
 
     if (a === 'records') {
       if (!b && m === 'GET') return listRecords(env, url);

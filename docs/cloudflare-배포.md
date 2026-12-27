@@ -4,6 +4,11 @@
 > Deploy command 는 `npx wrangler deploy` 그대로, Build command 는 비워 두고, *Enable Preview builds* 는 끕니다.
 > DB·사진 저장소 연결(4단계)은 대시보드 대신 `wrangler.jsonc` 에 DB 이름과 ID를 적는 방식으로 합니다.
 
+> **로그인 방식 (2026-12 결정)**: Cloudflare Access(Zero Trust)는 카드 등록이 필요해 쓰지 않고, **팀 비밀번호** 방식을 씁니다.
+> Worker → Settings → Variables and Secrets → **Add** → 종류 **Secret**, 이름 `TEAM_PASSWORD`, 값은 팀 비밀번호.
+> 기기마다 처음 한 번 비밀번호와 기기 이름을 입력하면 30일 유지됩니다. 비밀번호를 바꾸면 모든 기기가 다시 로그인합니다.
+> 아래 5·6단계(Access)는 나중에 Access로 바꿀 때만 필요합니다.
+
 이 가이드를 따라 하면 평가 앱이 **새 주소(`○○.pages.dev`)** 에서도 열립니다.
 새 주소에서는 평가가 태블릿에 먼저 저장된 뒤 서버로 올라가서, 태블릿 2대와 PC가 같은 데이터를 봅니다.
 
