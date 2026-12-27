@@ -1814,9 +1814,14 @@ function syncSchedulePush(ms) {
 async function syncFetch(path, opts = {}) {
   let res;
   try {
-    res = await fetch('/api/' + path, { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', ...opts });
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), opts.timeout || 90000);   // 응답 없이 멈춰 있지 않게
+    try {
+      res = await fetch('/api/' + path, { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', signal: ctl.signal, ...opts });
+    } finally { clearTimeout(timer); }
   } catch (e) {
-    const err = new Error('오프라인'); err.kind = 'offline'; throw err;
+    const err = new Error(e && e.name === 'AbortError' ? '서버 응답이 너무 늦습니다 (네트워크 확인)' : '오프라인');
+    err.kind = e && e.name === 'AbortError' ? 'error' : 'offline'; throw err;
   }
   if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
     let info = {};
@@ -1850,6 +1855,8 @@ async function syncHashOf(b64) {
 }
 async function syncUploadPhoto(hash, mime, b64) {
   if (SYNC.meta.photos[hash]) return;
+  const head = await syncFetch('photos/' + hash, { method: 'HEAD', raw: true, timeout: 30000 }).catch(e => { if (e.kind !== 'error') throw e; return null; });
+  if (head && head.status === 200) { SYNC.meta.photos[hash] = 1; return; }
   const bin = atob(b64), buf = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
   await syncFetch('photos/' + hash, { method: 'PUT', headers: { 'Content-Type': mime }, body: buf });
@@ -1933,7 +1940,10 @@ async function syncPush() {
     delete SYNC.meta.known[id];
     await syncSaveMeta();
   }
-  for (const id of SYNC.meta.dirty.slice()) {
+  const todo = SYNC.meta.dirty.slice();
+  SYNC.progress = { done: 0, total: todo.length };
+  for (const id of todo) {
+    SYNC.progress.done++; syncRender();
     await syncPushOne(id);
     await syncSaveMeta();
     syncRender();
@@ -1987,7 +1997,7 @@ async function syncRun() {
     SYNC.lastError = e.message || String(e);
     console.warn('동기화 실패', e);
   } finally {
-    SYNC.running = false;
+    SYNC.running = false; SYNC.progress = null;
     await syncSaveMeta();
     syncRender();
     if (SYNC.state === 'ok' && (SYNC.meta.dirty.length || SYNC.meta.deleted.length)) syncSchedulePush(1000);
@@ -1997,7 +2007,8 @@ async function syncRun() {
 function syncStatusText() {
   const n = SYNC.meta.dirty.length + SYNC.meta.deleted.length;
   switch (SYNC.state) {
-    case 'busy':    return ['☁️ 동기화 중…', 'busy'];
+    case 'busy':    return [SYNC.progress && SYNC.progress.total > 1 && SYNC.progress.done <= SYNC.progress.total
+                       ? `☁️ 올리는 중 ${SYNC.progress.done}/${SYNC.progress.total}건 (사진 많으면 오래 걸림)` : '☁️ 동기화 중…', 'busy'];
     case 'offline': return [`☁️ 오프라인${n ? ` · 대기 ${n}건` : ''}`, 'warn'];
     case 'login':   return [`🔑 로그인 필요 (눌러서 로그인)${n ? ` · 대기 ${n}건` : ''}`, 'err'];
     case 'error':   return [`⚠️ 동기화 오류${n ? ` · 대기 ${n}건` : ''}`, 'err'];
@@ -6535,7 +6546,7 @@ function _initMobileLayout() {
 
 /* ══ 20. 초기화 ══ */
 /* 배포 버전 — 태블릿마다 같은 버전이 깔려 있는지 확인용 */
-const APP_VERSION = '2026.12.27b';
+const APP_VERSION = '2026.12.27c';
 
 /* ══ 21b. 저장소 영구보존 · 사용량 표시 ══
    브라우저는 공간이 부족하거나 오래 방문이 없으면 저장 데이터를 임의로 지웁니다.

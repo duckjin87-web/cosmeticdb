@@ -18,7 +18,7 @@
 const TRASH_DAYS      = 30;
 const VERSION_GAP_MS  = 10 * 60 * 1000;   // 같은 평가의 이력은 10분에 1개까지
 const VERSION_KEEP    = 50;               // 평가당 이력 최대 개수
-const PAGE_SIZE       = 40;
+const PAGE_SIZE       = 20;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 const MAX_PHOTO_DB    = 1_900_000;        // R2 없이 D1에 저장할 때 한 장 한도(D1 한 줄 약 2MB)
 const MAX_RECORD_LEN  = 1_800_000;        // D1 한 줄 한도(약 2MB) 아래로
@@ -208,8 +208,15 @@ async function listRecords(env, url) {
     'SELECT * FROM evaluations WHERE server_ts > ? ORDER BY server_ts ASC LIMIT ?'
   ).bind(since, PAGE_SIZE + 1).all();
   const more = results.length > PAGE_SIZE;
-  const rows = results.slice(0, PAGE_SIZE).map(rowOut);
-  return json({ records: rows, more, next: rows.length ? rows[rows.length - 1].serverTs : since });
+  const page = results.slice(0, PAGE_SIZE);
+  // 무료 요금제 CPU 한도(요청당 약 10ms)를 넘지 않게, 저장된 JSON 문자열을 다시 파싱하지 않고 그대로 이어 붙인다
+  const parts = page.map(r => '{"id":' + JSON.stringify(r.id)
+    + ',"data":' + (r.deleted_at ? 'null' : r.data)
+    + ',"updatedAt":' + JSON.stringify(r.updated_at) + ',"updatedBy":' + JSON.stringify(r.updated_by)
+    + ',"serverTs":' + Number(r.server_ts) + ',"deletedAt":' + (r.deleted_at ? Number(r.deleted_at) : 'null') + '}');
+  const next = page.length ? Number(page[page.length - 1].server_ts) : since;
+  return new Response('{"records":[' + parts.join(',') + '],"more":' + more + ',"next":' + next + '}', {
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 
 async function putRecord(env, id, request, user) {
@@ -375,6 +382,11 @@ export async function onRequest(context) {
       if (!HASH_RE.test(b)) return fail(400, '잘못된 사진 키');
       if (m === 'PUT') return putPhoto(env, b, request, user);
       if (m === 'GET') return getPhoto(env, b);
+      if (m === 'HEAD') {   // 이미 올라간 사진인지 확인 (다시 보내지 않으려고)
+        const has = env.PHOTOS ? await env.PHOTOS.head(b)
+          : await env.DB.prepare('SELECT 1 AS x FROM photo_blobs WHERE key = ?').bind(b).first();
+        return new Response(null, { status: has ? 200 : 404, headers: { 'Cache-Control': 'no-store' } });
+      }
     }
     return fail(404, '없는 경로');
   } catch (e) {
