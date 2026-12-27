@@ -226,6 +226,11 @@ body{background:var(--s1);color:var(--txt);
 .eval-list-title{font-size:14px;font-weight:700;color:var(--navy);}
 
 .eval-filter-tabs{display:flex;gap:2px;flex-wrap:wrap;margin-bottom:8px;}
+.eval-sort{display:flex;margin-top:8px;border:1px solid var(--bd);border-radius:8px;overflow:hidden;}
+.eval-sort-btn{flex:1;border:0;border-left:1px solid var(--bd);background:transparent;color:var(--txt3);font:inherit;font-size:13px;padding:8px 4px;cursor:pointer;white-space:nowrap;}
+.eval-sort-btn:first-child{border-left:0;}
+.eval-sort-btn.on{color:var(--navy);font-weight:700;background:rgba(59,79,138,.10);}
+[data-ui-theme="bw"] .eval-sort-btn.on{color:#000;background:#e3e3e3;}
 .eval-ftab{
   padding:3px 8px;border-radius:10px;border:1px solid var(--bd);
   background:var(--s3);color:var(--txt3);font-size:12px;cursor:pointer;transition:.15s;
@@ -1022,6 +1027,7 @@ td.mfg-total{display:table-cell;text-align:right;}
         <span class="eval-ftab" data-f="DROP" onclick="setFilter(this,'DROP')">DROP</span>
       </div>
       <input class="eval-search" type="text" placeholder="업체명 검색..." id="eval-search-inp" oninput="renderEvalList()">
+      <div class="eval-sort" id="eval-sort" role="group" aria-label="목록 정렬"></div>
     </div>
     <div class="eval-list-body" id="eval-list-body"></div>
   </div>
@@ -2372,12 +2378,57 @@ function setFilter(el, f) {
   renderEvalList();
 }
 
+/* 목록 정렬 — 방문일 / 이름 / 점수. 같은 버튼을 다시 누르면 순서가 뒤집힌다.
+   방문일 미정·점수 없음은 순서와 상관없이 항상 맨 뒤 */
+const SORT_KEY = 'cosmedb_list_sort';
+const SORT_DEF = { date: 'desc', name: 'asc', score: 'desc' };
+const SORT_LABEL = { date: '방문일', name: '이름', score: '점수' };
+let listSort = (() => {
+  try { const v = JSON.parse(localStorage.getItem(SORT_KEY)); if (v && SORT_DEF[v.by] && (v.dir === 'asc' || v.dir === 'desc')) return v; } catch (e) {}
+  return { by: 'date', dir: 'desc' };
+})();
+function setListSort(by) {
+  listSort = listSort.by === by ? { by, dir: listSort.dir === 'asc' ? 'desc' : 'asc' } : { by, dir: SORT_DEF[by] };
+  try { localStorage.setItem(SORT_KEY, JSON.stringify(listSort)); } catch (e) {}
+  renderEvalList();
+  const body = document.getElementById('eval-list-body'); if (body) body.scrollTop = 0;
+}
+function sortNameOf(r) {   // (주)·㈜·주식회사는 빼고 가나다순
+  return (r.companyName || '').replace(/\(주\)|㈜|주식회사/g, '').trim();
+}
+function sortEvalList(recs) {
+  const { by, dir } = listSort, sign = dir === 'asc' ? 1 : -1;
+  const cmpName = (a, b) => sortNameOf(a.r).localeCompare(sortNameOf(b.r), 'ko');
+  const rows = recs.map(r => {
+    let k;
+    if (by === 'date') k = r.visitDate || null;
+    else if (by === 'score') { const t = calcScores(r).total; k = (r.status === 'DONE' || t > 0) ? t : null; }
+    else k = sortNameOf(r) || null;
+    return { r, k };
+  });
+  rows.sort((a, b) => {
+    if (a.k === null || b.k === null) return a.k === b.k ? cmpName(a, b) : (a.k === null ? 1 : -1);
+    const c = by === 'name' ? cmpName(a, b) : (a.k < b.k ? -1 : a.k > b.k ? 1 : 0);
+    return c ? c * sign : cmpName(a, b);
+  });
+  return rows.map(x => x.r);
+}
+function renderSortBar() {
+  const el = document.getElementById('eval-sort');
+  if (!el) return;
+  el.innerHTML = Object.keys(SORT_DEF).map(k => {
+    const on = listSort.by === k;
+    return `<button type="button" class="eval-sort-btn${on ? ' on' : ''}" aria-pressed="${on}" onclick="setListSort('${k}')">${SORT_LABEL[k]}${on ? (listSort.dir === 'asc' ? ' ↑' : ' ↓') : ''}</button>`;
+  }).join('');
+}
 function renderEvalList() {
   const q    = (document.getElementById('eval-search-inp')?.value || '').trim().toLowerCase();
   let   recs = loadRecords();
   if (currentFilter === 'WAIT')      recs = recs.filter(r => r.status === 'CANDIDATE');
   else if (currentFilter !== 'ALL')  recs = recs.filter(r => r.status === currentFilter);
-  if (q) recs = recs.filter(r => r.companyName.toLowerCase().includes(q));
+  if (q) recs = recs.filter(r => (r.companyName || '').toLowerCase().includes(q));
+  recs = sortEvalList(recs);
+  renderSortBar();
 
   const body = document.getElementById('eval-list-body');
   if (!recs.length) {
@@ -6546,7 +6597,7 @@ function _initMobileLayout() {
 
 /* ══ 20. 초기화 ══ */
 /* 배포 버전 — 태블릿마다 같은 버전이 깔려 있는지 확인용 */
-const APP_VERSION = '2026.12.27c';
+const APP_VERSION = '2026.12.27d';
 
 /* ══ 21b. 저장소 영구보존 · 사용량 표시 ══
    브라우저는 공간이 부족하거나 오래 방문이 없으면 저장 데이터를 임의로 지웁니다.
