@@ -88,7 +88,7 @@ async function verifySession(request, env) {
     if (!sameBytes(want, b64urlBytes(sig))) return null;
     const p = b64urlJson(body);
     if (!p.exp || p.exp < Date.now()) return null;
-    return { email: cleanDevice(p.d) };
+    return { email: cleanDevice(p.d), exp: p.exp };
   } catch (e) { return null; }
 }
 function sessionCookie(value, maxAge) {
@@ -118,11 +118,14 @@ async function login(request, env) {
   }
   if (row) await env.DB.prepare('DELETE FROM login_attempts WHERE ip = ?').bind(ip).run();
   const device = cleanDevice(body.device);
-  const payload = b64url(enc.encode(JSON.stringify({ d: device, exp: now + SESSION_DAYS * 86400_000 })));
-  const sig = b64url(await hmac(env.TEAM_PASSWORD, payload));
   const res = json({ ok: true, email: device, auth: 'password' });
-  res.headers.append('Set-Cookie', sessionCookie(payload + '.' + sig, SESSION_DAYS * 86400));
+  await issueSession(res, env, device);
   return res;
+}
+async function issueSession(res, env, device) {
+  const payload = b64url(enc.encode(JSON.stringify({ d: device, exp: Date.now() + SESSION_DAYS * 86400_000 })));
+  const sig = b64url(await hmac(env.TEAM_PASSWORD, payload));
+  res.headers.append('Set-Cookie', sessionCookie(payload + '.' + sig, SESSION_DAYS * 86400));
 }
 
 function useAccess(env) { return !!(env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD); }
@@ -362,7 +365,12 @@ export async function onRequest(context) {
 
   try {
     const [a, b, c] = seg;
-    if (a === 'me' && m === 'GET') return json({ email: user.email, auth, trashDays: TRASH_DAYS });
+    if (a === 'me' && m === 'GET') {
+      const res = json({ email: user.email, auth, trashDays: TRASH_DAYS });
+      // 계속 쓰는 기기는 다시 로그인하지 않게, 발급 후 하루가 지났으면 30일을 새로 준다
+      if (auth === 'password' && user.exp && user.exp - Date.now() < (SESSION_DAYS - 1) * 86400_000) await issueSession(res, env, user.email);
+      return res;
+    }
 
     if (a === 'records') {
       if (!b && m === 'GET') return listRecords(env, url);

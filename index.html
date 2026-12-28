@@ -1797,10 +1797,18 @@ function idbSet(key, value) {
 
 // 앱 시작 시 1회 호출: IndexedDB에서 캐시를 채우고, 없으면 localStorage 데이터를 마이그레이션
 async function initStorage() {
-  try {
-    const idbData = await idbGet(IDB_KEY);
-    if (idbData) { _recordsCache = idbData; return; }
-  } catch (e) { console.error('IndexedDB 읽기 실패', e); }
+  let readErr = null;
+  for (let i = 0; i < 4; i++) {
+    try {
+      const idbData = await idbGet(IDB_KEY);
+      if (idbData) { _recordsCache = idbData; idbData.forEach(r => r && r.id && SYNC.seen.add(r.id)); return; }
+      readErr = null; break;                       // 정상적으로 읽었는데 비어 있음 (처음 설치)
+    } catch (e) { readErr = e; console.error('IndexedDB 읽기 실패', e); await new Promise(r => setTimeout(r, 400 * (i + 1))); }
+  }
+  if (readErr) {      // 못 읽은 것을 '비어 있음'으로 여기면 기존 자료를 덮어쓰거나 서버에서 지우게 된다 → 저장·동기화를 멈춘다
+    _storageFailed = true; _recordsCache = [];
+    return;
+  }
 
   // IndexedDB에 데이터가 없으면 localStorage(구 저장소)에서 이전
   let migrated = null;
@@ -1812,7 +1820,10 @@ async function initStorage() {
 function loadRecords() {
   return _recordsCache || SAMPLE_RECORDS;
 }
+let _storageFailed = false;
+const STORAGE_FAIL_MSG = '이 기기에 저장된 평가를 읽지 못했습니다. 자료를 보호하려고 저장과 동기화를 멈췄습니다. 앱을 완전히 닫았다가 다시 열어 주세요.';
 function saveRecords(r) {
+  if (_storageFailed) { toast(STORAGE_FAIL_MSG, 'err'); return; }
   _recordsCache = r;
   syncNoteSave(r);
   idbSet(IDB_KEY, r).catch(e => {
@@ -1859,6 +1870,8 @@ const SYNC = {
   meta: { lastPull: 0, known: {}, dirty: [], deleted: [], photos: {} },
   pushTimer: null, pullTimer: null, running: false, again: false,
   hashCache: new Map(), photoCache: new Map(), lastError: '', lastOkAt: 0,
+  seen: new Set(),      // 이번 실행에서 기기에 있던 평가 — 여기 있다가 없어진 것만 '삭제'로 본다
+  failed: new Map(),    // 보내지 못한 평가 id → { at(수정시각), ts, msg }
 };
 
 function syncSaveMeta() {
@@ -1871,11 +1884,16 @@ function syncNoteSave(recs) {
   const m = SYNC.meta, dirty = new Set(m.dirty), del = new Set(m.deleted), ids = new Set();
   for (const r of recs) {
     if (!r || !r.id || SAMPLE_IDS.has(r.id)) continue;
-    ids.add(r.id);
+    ids.add(r.id); SYNC.seen.add(r.id);
+    if (!r.updatedAt || isNaN(Date.parse(r.updatedAt)))    // 수정시각이 없는 옛 기록: 기기마다 같은 값이 되게 작성시각으로
+      r.updatedAt = isNaN(Date.parse(r.createdAt)) ? '2020-01-01T00:00:00.000Z' : new Date(r.createdAt).toISOString();
     if (m.known[r.id] !== r.updatedAt) dirty.add(r.id);
     del.delete(r.id);
   }
-  for (const id of Object.keys(m.known)) if (!ids.has(id)) { del.add(id); dirty.delete(id); }
+  for (const id of Object.keys(m.known)) if (!ids.has(id)) {
+    if (SYNC.seen.has(id)) { del.add(id); dirty.delete(id); }
+    else { delete m.known[id]; m.lastPull = 0; }     // 지운 적이 없는데 기기에 없음 → 서버에서 지우지 않고 다시 받는다
+  }
   for (const id of [...dirty]) if (!ids.has(id)) dirty.delete(id);
   m.dirty = [...dirty]; m.deleted = [...del];
   syncSaveMeta();
@@ -2004,31 +2022,47 @@ async function syncPushOne(id) {
       syncApplyLocal(id, await syncHydrate(r.record.data));
       renderEvalList();
     } else {
-      SYNC.meta.known[id] = r.record.updatedAt;   // 화면을 닫으면 다음 받기에서 최신본으로 바뀜
+      SYNC.meta.known[id] = sentAt;               // 같은 내용을 계속 다시 보내지 않게. 화면을 닫으면 다음 받기에서 최신본으로 바뀜
+      SYNC.meta.dirty = SYNC.meta.dirty.filter(x => x !== id);
     }
     toast(`"${rec.companyName || id}"는 다른 기기에서 더 나중에 수정되었습니다. 이 기기의 수정 내용은 이력에 남겼습니다.`, 'err');
   }
 }
 
-async function syncPush() {
+const SYNC_RETRY_FAILED = 10 * 60000;    // 거절된 평가는 고치기 전까지 10분에 한 번만 다시 시도
+function syncTodo(force) {
+  return SYNC.meta.dirty.filter(id => {
+    const f = SYNC.failed.get(id); if (!f || force) return true;
+    const rec = loadRecords().find(r => r.id === id);
+    return !rec || rec.updatedAt !== f.at || Date.now() - f.ts > SYNC_RETRY_FAILED;
+  });
+}
+async function syncPush(force) {
   for (const id of SYNC.meta.deleted.slice()) {
     await syncFetch('records/' + encodeURIComponent(id), { method: 'DELETE' });
     SYNC.meta.deleted = SYNC.meta.deleted.filter(x => x !== id);
     delete SYNC.meta.known[id];
     await syncSaveMeta();
   }
-  const todo = SYNC.meta.dirty.slice();
+  const todo = syncTodo(force);
+  let row = 0;
   SYNC.progress = { done: 0, total: todo.length };
   for (const id of todo) {
     SYNC.progress.done++; syncRender();
-    await syncPushOne(id);
+    try { await syncPushOne(id); SYNC.failed.delete(id); row = 0; }
+    catch (e) {                                    // 한 건이 거절돼도 나머지 평가는 계속 보낸다
+      if (e.kind !== 'error' || ++row >= 3) throw e;
+      const rec = loadRecords().find(r => r.id === id);
+      SYNC.failed.set(id, { at: rec && rec.updatedAt, ts: Date.now(), msg: e.message || String(e) });
+      console.warn('평가 전송 실패', id, e);
+    }
     await syncSaveMeta();
     syncRender();
   }
 }
 
 async function syncPull() {
-  let changed = false, since = SYNC.meta.lastPull || 0;
+  let changed = false, held = false, since = SYNC.meta.lastPull || 0;
   for (let guard = 0; guard < 200; guard++) {
     const page = await syncFetch('records?since=' + since);
     for (const row of page.records) {
@@ -2044,29 +2078,31 @@ async function syncPull() {
       }
       if (local && local.updatedAt === row.updatedAt) { SYNC.meta.known[row.id] = row.updatedAt; continue; }
       if (local && dirty && Date.parse(local.updatedAt) >= Date.parse(row.updatedAt)) continue;   // 이 기기가 더 최신 → 보낼 것
-      if (currentId === row.id) { SYNC.again = true; continue; }   // 보고 있는 평가는 닫은 뒤에 반영
+      if (currentId === row.id) { held = true; continue; }   // 보고 있는 평가는 닫은 뒤에 반영
+      if (SYNC.state !== 'busy') { SYNC.state = 'busy'; syncRender(); }
       syncApplyLocal(row.id, await syncHydrate(row.data)); changed = true;
     }
     since = page.next || since;
-    if (!SYNC.again) SYNC.meta.lastPull = since;
+    if (!held) SYNC.meta.lastPull = since;
     await syncSaveMeta();
     if (!page.more) break;
   }
   if (changed) renderEvalList();
 }
 
-async function syncRun() {
-  if (!SYNC.on) return;
+// 바뀐 것이 있을 때만 '동기화 중'을 보여 준다. 1분마다 하는 확인은 조용히 한다
+async function syncRun(manual) {
+  if (!SYNC.on || _storageFailed) return;
   if (SYNC.running) { SYNC.again = true; return; }
   SYNC.running = true; SYNC.again = false;
-  SYNC.state = 'busy'; syncRender();
+  if (manual || SYNC.state !== 'ok' || SYNC.meta.deleted.length || syncTodo().length) { SYNC.state = 'busy'; syncRender(); }
   try {
     if (!SYNC.meta.email) {               // 설정이 늦게 끝난 경우: 로그인 확인 후 기기 평가를 보낼 목록에 올림
       const me = await syncFetch('me');
       SYNC.meta.email = SYNC.email = me.email;
       syncNoteSave(loadRecords());
     }
-    await syncPush();
+    await syncPush(manual);
     await syncPull();
     SYNC.state = 'ok'; SYNC.lastError = ''; SYNC.lastOkAt = Date.now();
   } catch (e) {
@@ -2077,7 +2113,7 @@ async function syncRun() {
     SYNC.running = false; SYNC.progress = null;
     await syncSaveMeta();
     syncRender();
-    if (SYNC.state === 'ok' && (SYNC.meta.dirty.length || SYNC.meta.deleted.length)) syncSchedulePush(1000);
+    if (SYNC.state === 'ok' && (syncTodo().length || SYNC.meta.deleted.length)) syncSchedulePush(1000);
   }
 }
 
@@ -2089,7 +2125,9 @@ function syncStatusText() {
     case 'offline': return [`☁️ 오프라인${n ? ` · 대기 ${n}건` : ''}`, 'warn'];
     case 'login':   return [`🔑 로그인 필요 (눌러서 로그인)${n ? ` · 대기 ${n}건` : ''}`, 'err'];
     case 'error':   return [`⚠️ 동기화 오류${n ? ` · 대기 ${n}건` : ''}`, 'err'];
-    default:        return n ? [`☁️ 대기 ${n}건`, 'warn'] : ['☁️ 서버 반영 완료', 'ok'];
+    default:
+      if (SYNC.failed.size && SYNC.meta.dirty.some(id => SYNC.failed.has(id))) return [`⚠️ ${SYNC.meta.dirty.filter(id => SYNC.failed.has(id)).length}건 전송 실패 (눌러서 확인)`, 'err'];
+      return n ? [`☁️ 대기 ${n}건`, 'warn'] : ['☁️ 서버 반영 완료', 'ok'];
   }
 }
 function syncRender() {
@@ -2106,6 +2144,7 @@ function syncRender() {
 }
 
 async function initSync() {
+  if (_storageFailed) return;
   if (!window.isSecureContext || !/^https?:$/.test(location.protocol) || !window.crypto || !crypto.subtle) return;
   let me;
   try { me = await syncFetch('me'); } catch (e) {
@@ -2172,7 +2211,7 @@ function openLoginDialog() {
       <div class="mail-head"><div class="mail-title">🔑 공유 저장 로그인</div>
         <button class="btn" onclick="document.getElementById('syncOverlay').remove()">나중에</button></div>
       <form class="mail-body" onsubmit="event.preventDefault(); doTeamLogin();">
-        <div class="mail-help" style="margin:0">팀 비밀번호를 입력하면 이 기기에서 30일 동안 로그인이 유지됩니다.
+        <div class="mail-help" style="margin:0">팀 비밀번호를 입력하면 이 기기는 계속 로그인됩니다(30일 넘게 쓰지 않으면 다시 로그인).
           로그인하지 않아도 평가 작성·저장은 이 기기에서 그대로 됩니다.</div>
         <div class="mail-row"><span class="mail-k">팀 비밀번호</span>
           <input id="loginPw" class="form-input" type="password" autocomplete="current-password" required></div>
@@ -2228,7 +2267,8 @@ function syncPanelStateHtml() {
     <div class="mail-row"><span class="mail-k">${SYNC.auth === 'password' ? '기기' : '로그인'}</span><span class="mail-from">${escHtml(SYNC.email || '-')}</span></div>
     <div class="mail-row"><span class="mail-k">상태</span><span>${escHtml(txt)}</span></div>
     <div class="mail-row"><span class="mail-k">마지막 반영</span><span>${fmtDT(SYNC.lastOkAt)}</span></div>
-    ${SYNC.lastError && SYNC.state !== 'ok' ? `<div class="mail-help" style="color:var(--red)">${escHtml(SYNC.lastError)}</div>` : ''}`;
+    ${SYNC.lastError && SYNC.state !== 'ok' ? `<div class="mail-help" style="color:var(--red)">${escHtml(SYNC.lastError)}</div>` : ''}
+    ${SYNC.meta.dirty.filter(id => SYNC.failed.has(id)).map(id => `<div class="mail-help" style="color:var(--red)">${escHtml(loadRecords().find(r => r.id === id)?.companyName || id)}: ${escHtml(SYNC.failed.get(id).msg)}</div>`).join('')}`;
 }
 function openSyncPanel(showMigrate) {
   document.getElementById('syncOverlay')?.remove();
@@ -2244,7 +2284,7 @@ function openSyncPanel(showMigrate) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           ${SYNC.state === 'login'
             ? `<button class="btn acc" onclick="syncLoginAgain()">🔑 다시 로그인</button>`
-            : `<button class="btn acc" onclick="syncRun()">🔄 지금 동기화</button>`}
+            : `<button class="btn acc" onclick="syncRun(true)">🔄 지금 동기화</button>`}
           <button class="btn" onclick="loadSyncTrash()">🗑️ 휴지통 보기</button>
           ${SYNC.auth === 'password' && SYNC.state !== 'login' ? `<button class="btn" onclick="doTeamLogout()">로그아웃</button>` : ''}
         </div>
@@ -2709,16 +2749,13 @@ function fillForm(rec) {
 /* 설비규격 · 설비CAPA 표는 항상 최소 1행이 열려 있도록 보장 */
 function ensureDefaultTableRows(rec) {
   const c = rec.checks = rec.checks || {};
-  let changed = false;
+  // 열어 보기만 해도 '수정됨'이 되지 않게 여기서는 저장하지 않는다 (다음 입력 때 함께 저장)
   if (!Array.isArray(c.mfg_equip_tbl) || !c.mfg_equip_tbl.length) {
     c.mfg_equip_tbl = [{type:'', capacity:'', cnt:1, lot:MFG_LOT_DEFAULT, qty:0, maker:'', aux:{oil:false,water:false,cold:false}, note:''}];
-    changed = true;
   }
   if (!Array.isArray(c.pkg_tbl) || !c.pkg_tbl.length) {
     c.pkg_tbl = [{name:'', daily:0, monthly:0, kolma:0, cnt:1, note:''}];
-    changed = true;
   }
-  if (changed) upsertRecord(rec);
 }
 
 function setVal(id, v) { const el = document.getElementById(id); if (el) el.value = v; }
@@ -5161,7 +5198,10 @@ function openMailDialog() {
           <div class="mail-conf-body">
             <div class="mail-help">발신 계정(${MAIL_FROM})에 배포한 <b>Google Apps Script 웹앱 주소</b>와 <b>인증키</b>를 넣어주세요. 기기마다 한 번만 입력하면 됩니다.</div>
             <input id="mailUrl" class="form-input" placeholder="https://script.google.com/macros/s/…/exec" value="${escHtml(lsGet(MAIL_URL_KEY))}">
-            <input id="mailToken" class="form-input" type="password" placeholder="인증키 (Apps Script 의 TOKEN 과 동일)" value="${escHtml(lsGet(MAIL_TOKEN_KEY))}" style="margin-top:6px;">
+            <div style="display:flex;gap:8px;margin-top:6px;">
+              <input id="mailToken" class="form-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="인증키 (Apps Script 의 TOKEN 과 동일)" value="${escHtml(lsGet(MAIL_TOKEN_KEY))}" style="flex:1;min-width:0;">
+              <button type="button" class="btn" id="mailTokenEye" onclick="toggleMailToken()" aria-label="인증키 보기">보기</button>
+            </div>
             <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
               <button class="btn" onclick="saveMailConfig()">저장</button>
               <button class="btn" onclick="testMailConfig()">연결 확인</button>
@@ -5210,14 +5250,24 @@ function saveMailConfig() {
   const sum = document.querySelector('#mailOverlay .mail-conf summary');
   if (sum) sum.innerHTML = `⚙ 발송 설정 ${mailConfigured() ? '<span class="ok">연결됨</span>' : '<span class="no">설정 필요</span>'}`;
 }
+function toggleMailToken() {
+  const el = document.getElementById('mailToken'), show = el.type === 'password';
+  el.type = show ? 'text' : 'password';
+  const b = document.getElementById('mailTokenEye');
+  b.textContent = show ? '숨기기' : '보기'; b.setAttribute('aria-label', '인증키 ' + b.textContent);
+}
+/* 받는 사람 없이 보내 본다 → 메일은 나가지 않고, 인증키가 맞는지까지 확인된다 */
 async function testMailConfig() {
   saveMailConfig();
   if (!mailConfigured()) return;
   setMailStatus('연결 확인 중…');
   try {
-    const r = await fetch(lsGet(MAIL_URL_KEY), { method:'GET', redirect:'follow' });
-    const j = await r.json();
-    setMailStatus(j && j.ok ? '✓ 발송 서버와 연결되었습니다.' : '✕ 응답이 올바르지 않습니다.', !(j && j.ok));
+    const r = await fetch(lsGet(MAIL_URL_KEY), { method:'POST', redirect:'follow', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+      body: JSON.stringify({ token: lsGet(MAIL_TOKEN_KEY), to: [] }) });
+    const j = await r.json(), msg = String(j && j.error || '');
+    if (/받는 사람/.test(msg)) setMailStatus('✓ 주소와 인증키가 모두 맞습니다.');
+    else if (/인증키/.test(msg)) setMailStatus('✕ 주소는 맞지만 인증키가 다릅니다.', true);
+    else setMailStatus('✕ 응답이 올바르지 않습니다.' + (msg ? ' ' + msg : ''), true);
   } catch(e) { setMailStatus('✕ 연결 실패 — 주소와 배포 권한(모든 사용자)을 확인하세요.', true); }
 }
 function setMailStatus(t, err) {
@@ -6909,7 +6959,7 @@ function _initMobileLayout() {
 
 /* ══ 20. 초기화 ══ */
 /* 배포 버전 — 태블릿마다 같은 버전이 깔려 있는지 확인용 */
-const APP_VERSION = '2026.12.27e';
+const APP_VERSION = '2026.12.28a';
 
 /* ══ 21b. 저장소 영구보존 · 사용량 표시 ══
    브라우저는 공간이 부족하거나 오래 방문이 없으면 저장 데이터를 임의로 지웁니다.
@@ -7073,6 +7123,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   _initPwa();
   await initStorage();
   renderEvalList();
+  if (_storageFailed) {
+    document.getElementById('eval-list-body').innerHTML = `<div role="alert" style="padding:18px 10px;font-size:15px;line-height:1.6;color:var(--red);font-weight:600;">${STORAGE_FAIL_MSG}<br><button class="btn" style="margin-top:12px" onclick="location.reload()">다시 열기</button></div>`;
+    return;
+  }
   updateFsaStatus();
   initStorageGuard();
   initSync();
