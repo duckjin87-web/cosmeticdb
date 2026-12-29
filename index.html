@@ -1786,6 +1786,14 @@ function idbGet(key) {
     req.onerror   = () => reject(req.error);
   }));
 }
+function idbSetMany(rows) {
+  return idbOpen().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite'), st = tx.objectStore(IDB_STORE);
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error);
+    rows.forEach(([k, v]) => st.put(v, k));
+  }));
+}
 function idbSet(key, value) {
   return idbOpen().then(db => new Promise((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite');
@@ -1826,11 +1834,22 @@ function saveRecords(r) {
   if (_storageFailed) { toast(STORAGE_FAIL_MSG, 'err'); return; }
   _recordsCache = r;
   syncNoteSave(r);
-  idbSet(IDB_KEY, r).catch(e => {
+  persistRecords();
+  scheduleStorageInfoUpdate();
+}
+/* 전체 평가를 기기에 기록. 쓰는 중에 또 부르면 끝난 뒤 최신 상태로 한 번만 더 쓴다.
+   평가와 동기화 정보는 한 트랜잭션으로 묶어, 도중에 앱이 꺼져도 서로 어긋나지 않게 한다. */
+let _persistNow = null, _persistNext = null;
+function persistRecords() {
+  if (_persistNow) return _persistNext || (_persistNext = _persistNow.then(() => { _persistNext = null; return persistRecords(); }));
+  const rows = [[IDB_KEY, _recordsCache]];
+  if (SYNC.on) rows.push([SYNC_META_KEY, SYNC.meta]);
+  _persistNow = idbSetMany(rows).catch(e => {
     console.error('IndexedDB 저장 실패', e);
     toast('저장 실패: ' + (e && e.message ? e.message : '알 수 없는 오류'), 'err');
-  });
-  scheduleStorageInfoUpdate();
+    return e || new Error('저장 실패');
+  }).then(err => { _persistNow = null; return err; });
+  return _persistNow;
 }
 function getRecord(id)  {
   const rec = loadRecords().find(r => r.id === id) || null;
@@ -1871,6 +1890,7 @@ const SYNC = {
   pushTimer: null, pullTimer: null, running: false, again: false,
   hashCache: new Map(), photoCache: new Map(), lastError: '', lastOkAt: 0,
   seen: new Set(),      // 이번 실행에서 기기에 있던 평가 — 여기 있다가 없어진 것만 '삭제'로 본다
+  fitCache: new Map(), stat: { up: 0, down: 0, pu: 0, pd: 0 }, note: '',
   failed: new Map(),    // 보내지 못한 평가 id → { at(수정시각), ts, msg }
 };
 
@@ -1895,8 +1915,7 @@ function syncNoteSave(recs) {
     else { delete m.known[id]; m.lastPull = 0; }     // 지운 적이 없는데 기기에 없음 → 서버에서 지우지 않고 다시 받는다
   }
   for (const id of [...dirty]) if (!ids.has(id)) dirty.delete(id);
-  m.dirty = [...dirty]; m.deleted = [...del];
-  syncSaveMeta();
+  m.dirty = [...dirty]; m.deleted = [...del];      // 기기 기록은 saveRecords 가 평가와 함께 한다
   syncRender();
   if (m.dirty.length || m.deleted.length) syncSchedulePush();
 }
@@ -1937,6 +1956,90 @@ async function syncFetch(path, opts = {}) {
   return data;
 }
 
+/* 사진 여러 장을 한꺼번에 주고받기 */
+const SYNC_PARALLEL = 6;
+async function syncPool(items, fn) {
+  let i = 0, stop = null;
+  const work = async () => { while (i < items.length && !stop) { const x = items[i++]; try { await fn(x); } catch (e) { stop = stop || e; } } };
+  await Promise.all(Array.from({ length: Math.min(SYNC_PARALLEL, items.length) }, work));
+  if (stop) throw stop;
+}
+function syncWalk(v, fn) {
+  if (typeof v === 'string') fn(v);
+  else if (Array.isArray(v)) v.forEach(x => syncWalk(x, fn));
+  else if (v && typeof v === 'object') Object.values(v).forEach(x => syncWalk(x, fn));
+}
+const SYNC_DATA_RE = /^data:(image\/[a-z+.-]+);base64,(.+)$/s;
+/* 서버가 받지 못하는 큰 사진·형식은 서버에 올릴 사본만 줄인다 (기기의 원본은 그대로) */
+const SYNC_PHOTO_MAX = 1_800_000;
+async function syncFitPhoto(v) {
+  const mt = SYNC_DATA_RE.exec(v);
+  if (/^image\/(jpeg|png|webp|gif)$/.test(mt[1]) && mt[2].length * .75 <= SYNC_PHOTO_MAX) return v;
+  if (SYNC.fitCache.has(v)) return SYNC.fitCache.get(v);
+  let out = v;
+  try {
+    const img = new Image(); img.src = v; await img.decode();
+    for (let side = 2400; side >= 900; side *= .8) {
+      const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.naturalWidth * k)); cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+      out = cv.toDataURL('image/jpeg', .88);
+      if (out.length * .75 <= SYNC_PHOTO_MAX) break;
+    }
+  } catch (e) { console.warn('사진 줄이기 실패', e); }
+  SYNC.fitCache.set(v, out);
+  return out;
+}
+/* 보낼 평가의 사진을 먼저 모아서: 서버에 없는 것만 묻고 → 6장씩 동시에 올린다.
+   여기서 거절된 사진은 넘어가고, 평가를 보낼 때 그 평가만 실패로 표시된다. */
+async function syncSendPhotos(ids) {
+  const want = new Map(), recs = loadRecords().filter(r => ids.includes(r.id));
+  const list = []; recs.forEach(r => syncWalk(r, x => { if (SYNC_DATA_RE.test(x)) list.push(x); }));
+  for (const x of list) {
+    const mt = SYNC_DATA_RE.exec(await syncFitPhoto(x)), h = await syncHashOf(mt[2]);
+    if (!SYNC.meta.photos[h]) want.set(h, mt);
+  }
+  const all = [...want.keys()];
+  for (let i = 0; i < all.length; i += 90) {
+    const part = all.slice(i, i + 90);
+    const r = await syncFetch('photos/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hashes: part }) });
+    r.have.forEach(h => { SYNC.meta.photos[h] = 1; want.delete(h); });
+  }
+  if (!want.size) return;
+  SYNC.progress = { kind: 'photoUp', done: 0, total: want.size }; syncRender();
+  let saved = Date.now();
+  await syncPool([...want], async ([h, mt]) => {
+    try { await syncPutPhoto(h, mt[1], mt[2]); }
+    catch (e) { if (e.kind !== 'error') throw e; }
+    SYNC.progress.done++; syncRender();
+    if (Date.now() - saved > 3000) { saved = Date.now(); syncSaveMeta(); }     // 도중에 꺼져도 이어서
+  });
+}
+async function syncPutPhoto(hash, mime, b64) {
+  const bin = atob(b64), buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  await syncFetch('photos/' + hash, { method: 'PUT', headers: { 'Content-Type': mime }, body: buf });
+  SYNC.meta.photos[hash] = 1; SYNC.stat.pu++;
+}
+/* 받을 평가의 사진을 미리 받아 둔다. 이 기기에 이미 있는 사진은 다시 받지 않는다 */
+async function syncFetchPhotos(rows) {
+  const need = new Set(); rows.forEach(r => syncWalk(r.data, x => { const m = /^r2:([a-f0-9]{64})$/.exec(x); if (m) need.add(m[1]); }));
+  if (!need.size) return;
+  for (const r of rows) {
+    const local = loadRecords().find(x => x.id === r.id), mine = [];
+    if (local) syncWalk(local, x => { if (SYNC_DATA_RE.test(x)) mine.push(x); });
+    for (const x of mine) { const h = await syncHashOf(SYNC_DATA_RE.exec(await syncFitPhoto(x))[2]); if (need.has(h)) SYNC.photoCache.set(h, x); }
+  }
+  await syncPool([...need].filter(h => !SYNC.photoCache.has(h)), async h => { await syncPhotoData(h); SYNC.stat.pd++; if (SYNC.progress) { SYNC.progress.done++; syncRender(); } });
+}
+let _syncWake = null;
+async function syncKeepAwake(on) {          // 많이 주고받는 동안 화면이 꺼져 멈추지 않게
+  try {
+    if (on && !_syncWake && navigator.wakeLock && document.visibilityState === 'visible') _syncWake = await navigator.wakeLock.request('screen');
+    else if (!on && _syncWake) { const w = _syncWake; _syncWake = null; await w.release(); }
+  } catch (e) { _syncWake = null; }
+}
+
 /* 사진 분리/복원 */
 async function syncHashOf(b64) {
   let h = SYNC.hashCache.get(b64);
@@ -1952,15 +2055,12 @@ async function syncUploadPhoto(hash, mime, b64) {
   if (SYNC.meta.photos[hash]) return;
   const head = await syncFetch('photos/' + hash, { method: 'HEAD', raw: true, timeout: 30000 }).catch(e => { if (e.kind !== 'error') throw e; return null; });
   if (head && head.status === 200) { SYNC.meta.photos[hash] = 1; return; }
-  const bin = atob(b64), buf = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-  await syncFetch('photos/' + hash, { method: 'PUT', headers: { 'Content-Type': mime }, body: buf });
-  SYNC.meta.photos[hash] = 1;
+  await syncPutPhoto(hash, mime, b64);
 }
 async function syncStrip(v) {
   if (typeof v === 'string') {
-    const mt = /^data:(image\/[a-z+.-]+);base64,(.+)$/s.exec(v);
-    if (!mt) return v;
+    if (!SYNC_DATA_RE.test(v)) return v;
+    const mt = SYNC_DATA_RE.exec(await syncFitPhoto(v));
     const h = await syncHashOf(mt[2]);
     await syncUploadPhoto(h, mt[1], mt[2]);
     SYNC.photoCache.set(h, v);
@@ -2001,6 +2101,17 @@ function syncApplyLocal(id, rec) {
   saveRecords(recs);
 }
 
+function syncApplyMany(list) {          // [평가] — 화면·저장은 한 번만
+  const m = SYNC.meta, recs = loadRecords().slice(), at = new Map(recs.map((r, i) => [r.id, i])), add = [];
+  for (const rec of list) {
+    m.known[rec.id] = rec.updatedAt;
+    if (at.has(rec.id)) recs[at.get(rec.id)] = rec; else add.unshift(rec);
+  }
+  const ids = new Set(list.map(r => r.id));
+  m.dirty = m.dirty.filter(x => !ids.has(x)); m.deleted = m.deleted.filter(x => !ids.has(x));
+  saveRecords(add.concat(recs));
+}
+
 async function syncPushOne(id) {
   const rec = loadRecords().find(r => r.id === id);
   if (!rec) return;
@@ -2012,6 +2123,7 @@ async function syncPushOne(id) {
   });
   const now = loadRecords().find(x => x.id === id);
   if (r.ok) {
+    SYNC.stat.up++;
     SYNC.meta.known[id] = sentAt;
     if (now && now.updatedAt === sentAt) SYNC.meta.dirty = SYNC.meta.dirty.filter(x => x !== id);
   } else if (r.deleted) {
@@ -2046,6 +2158,11 @@ async function syncPush(force) {
   }
   const todo = syncTodo(force);
   let row = 0;
+  if (todo.length > 3) syncKeepAwake(true);
+  for (let i = 0; i < todo.length; i += 10) {       // 사진이 많아도 메모리를 아끼게 10곳씩
+    await syncSendPhotos(todo.slice(i, i + 10));
+    SYNC.hashCache.clear(); SYNC.fitCache.clear();
+  }
   SYNC.progress = { done: 0, total: todo.length };
   for (const id of todo) {
     SYNC.progress.done++; syncRender();
@@ -2061,10 +2178,40 @@ async function syncPush(force) {
   }
 }
 
+/* 받은 평가 반영: 사진이 30장쯤 모일 때마다 한 번에 저장하고 목록에 바로 보여 준다 */
+async function syncTake(rows) {
+  const count = r => { let n = 0; syncWalk(r.data, x => { if (/^r2:[a-f0-9]{64}$/.test(x)) n++; }); return n; };
+  SYNC.state = 'busy'; SYNC.progress = { kind: 'photoDown', done: 0, total: 0, recs: rows.length }; syncRender();
+  if (rows.length > 3) syncKeepAwake(true);
+  let got = 0;
+  for (let i = 0; i < rows.length;) {
+    const part = []; let n = 0;
+    while (i < rows.length && (!part.length || n < 30)) { n += count(rows[i]); part.push(rows[i++]); }
+    await syncFetchPhotos(part);
+    const recs = []; for (const r of part) recs.push(await syncHydrate(r.data));
+    // 받는 사이에 이 기기에서 고쳤거나 연 평가는 건드리지 않는다 (다음 확인 때 처리)
+    const ok = recs.filter((r, k) => { if (SYNC.meta.deleted.includes(r.id)) return false; const l = loadRecords().find(x => x.id === r.id);
+      const hit = currentId === r.id || (l && SYNC.meta.dirty.includes(r.id) && Date.parse(l.updatedAt) >= Date.parse(part[k].updatedAt)); if (hit) SYNC.held = true; return !hit; });
+    if (ok.length) syncApplyMany(ok);
+    SYNC.stat.down += ok.length; got += part.length;
+    SYNC.progress.recsDone = got; syncRender();
+    SYNC.photoCache.clear(); SYNC.hashCache.clear(); SYNC.fitCache.clear();
+    await syncPersist();
+    renderEvalList();
+  }
+}
+/* 받은 평가가 기기에 남지 않았으면 '받았음'으로 넘어가지 않고 처음부터 다시 받는다 */
+async function syncPersist() {
+  const bad = await persistRecords();
+  if (bad) { SYNC.meta.lastPull = 0; const e = new Error('기기에 저장하지 못했습니다 (저장 공간 확인)'); e.kind = 'error'; throw e; }
+}
+
 async function syncPull() {
+  SYNC.held = false;
   let changed = false, held = false, since = SYNC.meta.lastPull || 0;
   for (let guard = 0; guard < 200; guard++) {
     const page = await syncFetch('records?since=' + since);
+    const take = [];
     for (const row of page.records) {
       const local = loadRecords().find(r => r.id === row.id);
       const dirty = SYNC.meta.dirty.includes(row.id);
@@ -2079,12 +2226,13 @@ async function syncPull() {
       if (local && local.updatedAt === row.updatedAt) { SYNC.meta.known[row.id] = row.updatedAt; continue; }
       if (local && dirty && Date.parse(local.updatedAt) >= Date.parse(row.updatedAt)) continue;   // 이 기기가 더 최신 → 보낼 것
       if (currentId === row.id) { held = true; continue; }   // 보고 있는 평가는 닫은 뒤에 반영
-      if (SYNC.state !== 'busy') { SYNC.state = 'busy'; syncRender(); }
-      syncApplyLocal(row.id, await syncHydrate(row.data)); changed = true;
+      take.push(row);
     }
+    if (take.length) { await syncTake(take); changed = true; }
     since = page.next || since;
+    held = held || SYNC.held;
     if (!held) SYNC.meta.lastPull = since;
-    await syncSaveMeta();
+    if (changed) await syncPersist(); else await syncSaveMeta();        // 바뀐 것이 없으면 전체 자료를 다시 쓰지 않는다
     if (!page.more) break;
   }
   if (changed) renderEvalList();
@@ -2095,6 +2243,8 @@ async function syncRun(manual) {
   if (!SYNC.on || _storageFailed) return;
   if (SYNC.running) { SYNC.again = true; return; }
   SYNC.running = true; SYNC.again = false;
+  SYNC.stat = { up: 0, down: 0, pu: 0, pd: 0 };
+  const began = Date.now();
   if (manual || SYNC.state !== 'ok' || SYNC.meta.deleted.length || syncTodo().length) { SYNC.state = 'busy'; syncRender(); }
   try {
     if (!SYNC.meta.email) {               // 설정이 늦게 끝난 경우: 로그인 확인 후 기기 평가를 보낼 목록에 올림
@@ -2104,13 +2254,20 @@ async function syncRun(manual) {
     }
     await syncPush(manual);
     await syncPull();
-    SYNC.state = 'ok'; SYNC.lastError = ''; SYNC.lastOkAt = Date.now();
+    SYNC.state = 'ok'; SYNC.lastError = ''; SYNC.lastOkAt = SYNC.meta.lastOkAt = Date.now();
   } catch (e) {
     SYNC.state = e.kind === 'offline' ? 'offline' : e.kind === 'login' ? 'login' : 'error';
     SYNC.lastError = e.message || String(e);
     console.warn('동기화 실패', e);
   } finally {
     SYNC.running = false; SYNC.progress = null;
+    syncKeepAwake(false);
+    SYNC.photoCache.clear(); SYNC.hashCache.clear(); SYNC.fitCache.clear();
+    const st = SYNC.stat;                       // 자료가 오갔거나 새로 시작한 때만 기록 (최근 8번)
+    if (st.up || st.down || st.pu || st.pd || SYNC.note) {
+      SYNC.meta.log = [{ ts: began, ms: Date.now() - began, ...st, note: SYNC.note, ok: SYNC.state === 'ok' }, ...(SYNC.meta.log || [])].slice(0, 8);
+      SYNC.note = '';
+    }
     await syncSaveMeta();
     syncRender();
     if (SYNC.state === 'ok' && (syncTodo().length || SYNC.meta.deleted.length)) syncSchedulePush(1000);
@@ -2120,8 +2277,13 @@ async function syncRun(manual) {
 function syncStatusText() {
   const n = SYNC.meta.dirty.length + SYNC.meta.deleted.length;
   switch (SYNC.state) {
-    case 'busy':    return [SYNC.progress && SYNC.progress.total > 1 && SYNC.progress.done <= SYNC.progress.total
-                       ? `☁️ 올리는 중 ${SYNC.progress.done}/${SYNC.progress.total}건 (사진 많으면 오래 걸림)` : '☁️ 동기화 중…', 'busy'];
+    case 'busy': {
+      const p = SYNC.progress;
+      if (p && p.kind === 'photoUp') return [`☁️ 사진 올리는 중 ${p.done}/${p.total}장`, 'busy'];
+      if (p && p.kind === 'photoDown') return [`☁️ 받는 중 ${p.recsDone || 0}/${p.recs}곳${p.done ? ` (사진 ${p.done}장)` : ''}`, 'busy'];
+      if (p && p.total > 1 && p.done <= p.total) return [`☁️ 올리는 중 ${p.done}/${p.total}곳`, 'busy'];
+      return ['☁️ 동기화 중…', 'busy'];
+    }
     case 'offline': return [`☁️ 오프라인${n ? ` · 대기 ${n}건` : ''}`, 'warn'];
     case 'login':   return [`🔑 로그인 필요 (눌러서 로그인)${n ? ` · 대기 ${n}건` : ''}`, 'err'];
     case 'error':   return [`⚠️ 동기화 오류${n ? ` · 대기 ${n}건` : ''}`, 'err'];
@@ -2146,6 +2308,14 @@ function syncRender() {
 async function initSync() {
   if (_storageFailed) return;
   if (!window.isSecureContext || !/^https?:$/.test(location.protocol) || !window.crypto || !crypto.subtle) return;
+  try {                                  // 이미 쓰던 기기는 서버 응답을 기다리지 않고 바로 '반영 완료' 상태로 시작
+    const m0 = await idbGet(SYNC_META_KEY);
+    if (m0 && m0.email && m0.lastPull) {
+      SYNC.meta = Object.assign(SYNC.meta, m0);
+      SYNC.on = true; SYNC.email = m0.email; SYNC.state = 'ok'; SYNC.lastOkAt = m0.lastOkAt || 0;
+      syncNoteSave(loadRecords()); syncRender();
+    }
+  } catch (e) {}
   let me;
   try { me = await syncFetch('me'); } catch (e) {
     // 로그인 만료 상태로 시작했는데 이전에 동기화를 쓰던 기기라면 표시는 켜 둔다
@@ -2172,10 +2342,12 @@ async function initSync() {
 async function syncStart(me) {
   if (!me || !me.email) return;
   SYNC.auth = me.auth || SYNC.auth;
-  try { const prev = await idbGet(SYNC_META_KEY); if (prev) SYNC.meta = Object.assign(SYNC.meta, prev); } catch (e) {}
-  const firstTime = !SYNC.meta.email;
+  const ready = SYNC.on && SYNC.state === 'ok' && !!SYNC.meta.lastPull;     // initSync 에서 이미 불러옴
+  if (!ready) { try { const prev = await idbGet(SYNC_META_KEY); if (prev) SYNC.meta = Object.assign(SYNC.meta, prev); } catch (e) {} }
+  const firstTime = !SYNC.meta.email && !SYNC.meta.lastPull;
+  if (firstTime) SYNC.note = '이 기기의 첫 동기화';
   SYNC.meta.email = me.email;
-  SYNC.on = true; SYNC.email = me.email; SYNC.state = 'busy';
+  SYNC.on = true; SYNC.email = me.email; if (!ready) SYNC.state = 'busy';
   syncNoteSave(loadRecords());          // 기기에만 있는 평가를 보낼 목록에 올림
   syncRender();
   await syncRun();
@@ -2261,12 +2433,26 @@ function fmtDT(ms) {
   const d = new Date(ms), z = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
 }
+function syncLogHtml() {
+  const log = SYNC.meta.log || [];
+  if (!log.length) return '';
+  const line = l => {
+    const a = [];
+    if (l.up) a.push(`${l.up}곳 올림`); if (l.pu) a.push(`사진 ${l.pu}장 올림`);
+    if (l.down) a.push(`${l.down}곳 받음`); if (l.pd) a.push(`사진 ${l.pd}장 받음`);
+    const sec = l.ms < 1000 ? '1초 안' : l.ms < 90000 ? Math.round(l.ms / 1000) + '초' : Math.round(l.ms / 60000) + '분';
+    return `<div>${fmtDT(l.ts)} · ${a.join(', ') || '바뀐 것 없음'} · ${sec}${l.note ? ' · ' + escHtml(l.note) : ''}${l.ok ? '' : ' · <span style="color:var(--red)">도중에 멈춤</span>'}</div>`;
+  };
+  return `<div class="mail-row"><span class="mail-k">최근 기록</span><div style="font-size:13px;line-height:1.7;color:var(--txt2)">${log.map(line).join('')}</div></div>`;
+}
 function syncPanelStateHtml() {
   const [txt] = syncStatusText();
   return `
     <div class="mail-row"><span class="mail-k">${SYNC.auth === 'password' ? '기기' : '로그인'}</span><span class="mail-from">${escHtml(SYNC.email || '-')}</span></div>
     <div class="mail-row"><span class="mail-k">상태</span><span>${escHtml(txt)}</span></div>
     <div class="mail-row"><span class="mail-k">마지막 반영</span><span>${fmtDT(SYNC.lastOkAt)}</span></div>
+    <div class="mail-row"><span class="mail-k">접속 주소</span><span style="word-break:break-all">${escHtml(location.host)}</span></div>
+    ${syncLogHtml()}
     ${SYNC.lastError && SYNC.state !== 'ok' ? `<div class="mail-help" style="color:var(--red)">${escHtml(SYNC.lastError)}</div>` : ''}
     ${SYNC.meta.dirty.filter(id => SYNC.failed.has(id)).map(id => `<div class="mail-help" style="color:var(--red)">${escHtml(loadRecords().find(r => r.id === id)?.companyName || id)}: ${escHtml(SYNC.failed.get(id).msg)}</div>`).join('')}`;
 }
@@ -6959,7 +7145,7 @@ function _initMobileLayout() {
 
 /* ══ 20. 초기화 ══ */
 /* 배포 버전 — 태블릿마다 같은 버전이 깔려 있는지 확인용 */
-const APP_VERSION = '2026.12.28a';
+const APP_VERSION = '2026.12.29a';
 
 /* ══ 21b. 저장소 영구보존 · 사용량 표시 ══
    브라우저는 공간이 부족하거나 오래 방문이 없으면 저장 데이터를 임의로 지웁니다.

@@ -322,6 +322,16 @@ async function putPhoto(env, hash, request, user) {
   return json({ ok: true });
 }
 
+// 여러 사진이 이미 올라와 있는지 한 번에 확인 (D1 한 질의의 값 한도 100개 아래로)
+async function checkPhotos(env, request) {
+  let body = null;
+  try { body = await request.json(); } catch (e) {}
+  const hashes = body && Array.isArray(body.hashes) ? body.hashes : null;
+  if (!hashes || !hashes.length || hashes.length > 90 || !hashes.every(h => typeof h === 'string' && HASH_RE.test(h))) return fail(400, '잘못된 사진 목록');
+  const { results } = await env.DB.prepare(`SELECT key FROM photo${env.PHOTOS ? 's' : '_blobs'} WHERE key IN (${hashes.map(() => '?').join(',')})`).bind(...hashes).all();
+  return json({ have: results.map(r => r.key) });
+}
+
 async function getPhoto(env, hash) {
   const cache = 'private, max-age=31536000, immutable';
   if (env.PHOTOS) {
@@ -386,6 +396,7 @@ export async function onRequest(context) {
       return getVersion(env, vid);
     }
     if (a === 'trash' && m === 'GET') return listTrash(env);
+    if (a === 'photos' && b === 'check' && m === 'POST') return checkPhotos(env, request);
     if (a === 'photos' && b) {
       if (!HASH_RE.test(b)) return fail(400, '잘못된 사진 키');
       if (m === 'PUT') return putPhoto(env, b, request, user);
